@@ -1,9 +1,9 @@
-import { type Line } from '@codemirror/state';
 import { Decoration } from '@codemirror/view';
 import {
   claimSpan,
   isEscaped,
   overlapsClaimed,
+  type InlineSource,
   type LineContext,
   type PendingDeco
 } from '../context';
@@ -53,7 +53,7 @@ function canCloseQuote(
   return true;
 }
 
-export function buildTypography(line: Line, ctx: LineContext): PendingDeco[] {
+export function buildTypography(line: InlineSource, ctx: LineContext): PendingDeco[] {
   const out: PendingDeco[] = [];
   const text = line.text;
 

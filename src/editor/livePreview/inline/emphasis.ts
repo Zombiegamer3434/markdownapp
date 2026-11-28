@@ -1,7 +1,7 @@
-import { type Line } from '@codemirror/state';
 import { Decoration } from '@codemirror/view';
 import {
   overlapsClaimed,
+  type InlineSource,
   type LineContext,
   type PendingDeco
 } from '../context';
@@ -93,7 +93,7 @@ function pairMarkers(markers: Marker[]): Array<[Marker, Marker]> {
   return pairs;
 }
 
-export function buildEmphasis(line: Line, ctx: LineContext): PendingDeco[] {
+export function buildEmphasis(line: InlineSource, ctx: LineContext): PendingDeco[] {
   const out: PendingDeco[] = [];
 
   for (const [opener, closer] of pairMarkers(findMarkers(line.text))) {

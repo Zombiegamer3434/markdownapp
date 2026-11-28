@@ -1,4 +1,3 @@
-import { type Line } from '@codemirror/state';
 import { Decoration, WidgetType } from '@codemirror/view';
 import {
   IMAGE_RE,
@@ -8,6 +7,7 @@ import {
   isEscaped,
   overlapsClaimed,
   resolveReference,
+  type InlineSource,
   type LineContext,
   type PendingDeco
 } from '../context';
@@ -83,7 +83,7 @@ function imageDeco(
  * Images: `![alt](src "title")` and `![alt][id]` become inline widgets. The
  * title is never rendered as text — it lives on the `<img title>` attribute.
  */
-export function buildImages(line: Line, ctx: LineContext): PendingDeco[] {
+export function buildImages(line: InlineSource, ctx: LineContext): PendingDeco[] {
   const out: PendingDeco[] = [];
 
   // Inline images first; a reference image can't also match this pattern.

@@ -1,9 +1,9 @@
-import { type Line } from '@codemirror/state';
 import { Decoration } from '@codemirror/view';
 import {
   claimSpan,
   isEscaped,
   overlapsClaimed,
+  type InlineSource,
   type LineContext,
   type PendingDeco
 } from '../context';
@@ -61,7 +61,7 @@ const MARK_RE = /(?<!=)==([^=\n]+?)==(?!=)/g;
 /** Replace a whole token with a text widget (emoji, emoticon). */
 function tokenWidget(
   ctx: LineContext,
-  line: Line,
+  line: InlineSource,
   index: number,
   source: string,
   text: string
@@ -80,7 +80,7 @@ function tokenWidget(
 /** Hide two delimiters and style the content between them. */
 function delimited(
   ctx: LineContext,
-  line: Line,
+  line: InlineSource,
   match: RegExpExecArray,
   content: string,
   className: string
@@ -106,7 +106,7 @@ function delimited(
 }
 
 export function buildInlinePlugins(
-  line: Line,
+  line: InlineSource,
   ctx: LineContext
 ): PendingDeco[] {
   const out: PendingDeco[] = [];

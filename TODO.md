@@ -1,17 +1,19 @@
 # Whisper — feature backlog
 
-Status as of v0.3.1 (shipped) plus the settings/width work in progress.
+Status as of v0.3.2 (shipped).
 Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 ## Already working
 
 **Editor and live preview**
 - [x] Typora-style preview: headings, bold/italic, strikethrough, inline code (single and double backticks), links, quotes (including `>>`), bullet/ordered/task lists, fenced code blocks, horizontal rules, images, GFM tables
-- [x] Links render label-only; `Cmd`/`Ctrl`-click opens in the browser
+- [x] Links render label-only; plain click opens, `Alt`+click keeps the caret
 - [x] Tables: per-column `ch` widths so rows align, `:--:`/`--:`/`---` alignment, collapsed delimiter row, fenced tables ignored
 - [x] Task lists with clickable gutter checkbox and `Cmd+Enter` toggle
 - [x] Checkboxes are rounded `1em` boxes with an animated tick (accent fill + 40ms lead, 180ms ease); bullets and ordered digits match the text size
 - [x] Active line shows raw markdown; everything else previews
+- [x] Inline markdown renders inside GFM table cells (markers hidden, links clickable, cells never split)
+- [x] markdown-it demo compatibility: typographer, autolinks, reference links/images, entities, escapes, hard/soft breaks, sanitized inline HTML, emoji, sub/sup/ins/mark, indented code
 - [x] List continuation on Enter, empty-item exit, Tab/Shift+Tab indentation (`indentWithTab`)
 - [x] Enter on an empty nested item de-nests one level; outermost items exit the list; `- ` inside a fence stays literal
 - [x] Ordered markers reserve a fixed marker column so `1.`, `10.` and the caret's raw line share the same content x
@@ -28,6 +30,9 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 - [x] Adjustable text width in px (default 720, 320–1600): the column is exactly that wide and centred, leftover space split evenly
 - [x] Serif body with sans headings and hairline rules under `h1`/`h2`
 - [x] Focus mode (dims all but the active line), word/char counts
+- [x] Visible new-tab `+` button; new tabs are empty and save with `Cmd+S`
+- [x] Native macOS menu bar: Whisper, File, Edit, Format, View, Window, Help with working actions
+- [x] Native save prompts for unsaved work (close tab, quit, reload, window close)
 
 **Documents and shell**
 - [x] Multi-document tabs with stable ids, dirty dots, middle-click close, `Cmd+W`, `Cmd+Shift+[` / `]`
@@ -49,12 +54,22 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 ## In flight (agents working)
 
+- [ ] Rename a document by double-clicking its tab (saved files rename on disk)
+
+## Next
+
 - [ ] Outline sidebar with heading jump (`sidebarVisible` store exists, unused)
 - [ ] Per-tab undo history (currently reset on tab switch)
 
 ## Typography and appearance
 
 - [ ] Tune body line-height (now a real 1.75; may read airy at 16px)
+
+## Markdown gaps
+
+- [ ] Footnotes, definition lists, abbreviations, `::: container` blocks (markdown-it plugins)
+- [ ] Clickable bare autolinks (they carry `.ty-link` but the click handler only resolves `[label](url)`)
+- [ ] Inline markdown inside link labels
 
 ## Editing basics
 

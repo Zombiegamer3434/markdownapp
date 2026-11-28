@@ -1,9 +1,9 @@
-import { type Line } from '@codemirror/state';
 import { Decoration } from '@codemirror/view';
 import {
   claimSpan,
   isEscaped,
   overlapsClaimed,
+  type InlineSource,
   type LineContext,
   type PendingDeco
 } from '../context';
@@ -82,7 +82,7 @@ function decodeEntity(raw: string): string | null {
   return NAMED_ENTITIES[body] ?? null;
 }
 
-export function buildEntities(line: Line, ctx: LineContext): PendingDeco[] {
+export function buildEntities(line: InlineSource, ctx: LineContext): PendingDeco[] {
   const out: PendingDeco[] = [];
 
   for (const m of line.text.matchAll(ENTITY_RE)) {

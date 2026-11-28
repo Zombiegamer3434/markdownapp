@@ -3,6 +3,8 @@
 // - the rounded box fills and its tick animates without reflow
 // - reduced motion drops the transition
 // - a gutter click toggles the box without moving the caret
+// - the tick is white, thick, asymmetric (1.7x arms) and centred in the box,
+//   in both the light and the dark theme, on a more vibrant accent
 // Run: npm run dev  (in another shell)  then: node scripts/verify-tasks.mjs
 import { chromium } from 'playwright';
 
@@ -51,7 +53,38 @@ function transformScale(value) {
   return Math.hypot(nums[0], nums[1]);
 }
 
-const content = '- [ ] alpha\n- [x] beta\n- bullet\n1. numbered\n\ntail';
+/** `#rgb`, `#rrggbb` or `rgb()/rgba()` -> [r, g, b], or null. */
+function parseRgb(value) {
+  const text = String(value ?? '').trim();
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(text);
+  if (hex) {
+    const full =
+      hex[1].length === 3
+        ? [...hex[1]].map((c) => c + c).join('')
+        : hex[1];
+    return [0, 2, 4].map((i) => Number.parseInt(full.slice(i, i + 2), 16));
+  }
+  const fn = /rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(text);
+  if (fn) return [Number(fn[1]), Number(fn[2]), Number(fn[3])];
+  return null;
+}
+
+/** WCAG relative luminance of an sRGB triplet. */
+function luminance(rgb) {
+  const [r, g, b] = rgb.map((v) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** WCAG contrast ratio between two sRGB triplets. */
+function contrastRatio(a, b) {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+const content = '- [ ] alpha\n- [x] beta\n- [ ] gamma\n- bullet\n1. numbered\n\ntail';
 
 await page.evaluate(async (text) => {
   if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
@@ -264,6 +297,208 @@ check(
     doneState.bg !== 'rgba(0, 0, 0, 0)' &&
     px(doneState.opacity) === 1 &&
     Math.abs(transformScale(doneState.transform) - 1) <= 0.01,
+  true
+);
+
+/* ---- 6. Tick geometry and accent, in both themes ---- */
+
+// The tick lives on a checked preview row ('beta'), the same row that supplies
+// the box it must be centred in; an unchecked row ('gamma') supplies the
+// border-visible check. All rows sit at indent 0.
+const ACCENT_BEFORE = { light: '#3273dc', dark: '#6aa1ff' };
+
+/** Raw computed values for the box and tick pseudos, in viewport coordinates. */
+async function measureTick() {
+  return page.evaluate(() => {
+    const num = (v) => {
+      const n = Number.parseFloat(v);
+      return Number.isFinite(n) ? n : NaN;
+    };
+    const lineFor = (text) =>
+      [...document.querySelectorAll('.cm-line')].find(
+        (el) => (el.textContent ?? '').trim() === text
+      ) ?? null;
+    const read = (text, pseudo) => {
+      const el = lineFor(text);
+      if (!el) return null;
+      const s = getComputedStyle(el, pseudo);
+      const host = el.getBoundingClientRect();
+      const matrix = /matrix\(([^)]+)\)/.exec(s.transform);
+      const origin = s.transformOrigin.split(' ').map(num);
+      return {
+        host: { left: host.left, top: host.top },
+        left: num(s.left),
+        top: num(s.top),
+        width: num(s.width),
+        height: num(s.height),
+        boxSizing: s.boxSizing,
+        borderTop: num(s.borderTopWidth),
+        borderRight: num(s.borderRightWidth),
+        borderBottom: num(s.borderBottomWidth),
+        borderLeft: num(s.borderLeftWidth),
+        borderColor: s.borderColor,
+        opacity: num(s.opacity),
+        transform: s.transform,
+        matrix: matrix ? matrix[1].split(',').map(Number) : null,
+        origin: { x: origin[0] || 0, y: origin[1] || 0 }
+      };
+    };
+    const content = document.querySelector('.cm-content');
+    return {
+      font: content ? num(getComputedStyle(content).fontSize) : NaN,
+      accent: getComputedStyle(document.documentElement)
+        .getPropertyValue('--accent')
+        .trim(),
+      // Same row for box and tick, so the centring maths compares like with
+      // like; the unchecked row only supplies its border.
+      box: read('beta', '::before'),
+      uncheckedBox: read('gamma', '::before'),
+      tick: read('beta', '::after')
+    };
+  });
+}
+
+/** Border-box rect of a pseudo-element from its computed style. */
+function borderBoxRect(pseudo) {
+  const content = pseudo.boxSizing === 'content-box';
+  return {
+    x: pseudo.host.left + pseudo.left,
+    y: pseudo.host.top + pseudo.top,
+    w: content
+      ? pseudo.width + pseudo.borderLeft + pseudo.borderRight
+      : pseudo.width,
+    h: content
+      ? pseudo.height + pseudo.borderTop + pseudo.borderBottom
+      : pseudo.height
+  };
+}
+
+/** Axis-aligned bounds of a rotated rect, plus its rotation in degrees. */
+function rotatedAabb(rect, matrix, origin) {
+  if (!matrix) return { ...rect, angle: 0 };
+  const [a, b, c, d, e, f] = matrix;
+  const ox = rect.x + origin.x;
+  const oy = rect.y + origin.y;
+  const corners = [
+    [0, 0],
+    [rect.w, 0],
+    [rect.w, rect.h],
+    [0, rect.h]
+  ].map(([dx, dy]) => {
+    const px = rect.x + dx - ox;
+    const py = rect.y + dy - oy;
+    return [ox + a * px + c * py + e, oy + b * px + d * py + f];
+  });
+  const xs = corners.map((point) => point[0]);
+  const ys = corners.map((point) => point[1]);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return {
+    x,
+    y,
+    w: Math.max(...xs) - x,
+    h: Math.max(...ys) - y,
+    angle: (Math.atan2(b, a) * 180) / Math.PI
+  };
+}
+
+const accentSamples = {};
+for (const scheme of ['light', 'dark']) {
+  await page.emulateMedia({ colorScheme: scheme });
+  await page.waitForTimeout(120);
+  const measuredTick = await measureTick();
+  if (!measuredTick.box || !measuredTick.tick) {
+    failures.push(`could not measure the task glyph in the ${scheme} theme`);
+    continue;
+  }
+
+  const font = measuredTick.font;
+  const box = borderBoxRect(measuredTick.box);
+  const tickRect = borderBoxRect(measuredTick.tick);
+  const tick = rotatedAabb(
+    tickRect,
+    measuredTick.tick.matrix,
+    measuredTick.tick.origin
+  );
+  // Rotation pivots about the glyph's centre, so the ink and the layout box
+  // share a centre; only the AABB needs the rotated bounds.
+  const dx = tick.x + tick.w / 2 - (box.x + box.w / 2);
+  const dy = tick.y + tick.h / 2 - (box.y + box.h / 2);
+  const ratio = tickRect.h / tickRect.w;
+
+  check(
+    `${scheme}: tick is white`,
+    measuredTick.tick.borderColor,
+    'rgb(255, 255, 255)'
+  );
+  check(
+    `${scheme}: tick stroke is at least 2px at a ${font}px font`,
+    font >= 16 && px(measuredTick.tick.borderRight) >= 2,
+    true
+  );
+  check(
+    `${scheme}: tick arms are 1.7x (` +
+      `${tickRect.w.toFixed(2)}px vs ${tickRect.h.toFixed(2)}px)`,
+    Math.abs(ratio - 1.7) <= 0.15,
+    true
+  );
+  check(
+    `${scheme}: tick rotation is 35-45 degrees (${tick.angle.toFixed(1)})`,
+    tick.angle >= 35 && tick.angle <= 45,
+    true
+  );
+  check(
+    `${scheme}: tick is centred in the box (` +
+      `dx ${dx.toFixed(2)}px, dy ${dy.toFixed(2)}px)`,
+    Math.abs(dx) <= 1 && Math.abs(dy) <= 1,
+    true
+  );
+  check(
+    `${scheme}: checked tick is drawn at full opacity`,
+    measuredTick.tick.opacity,
+    1
+  );
+  check(
+    `${scheme}: tick sits inside the filled box`,
+    tickRect.x >= box.x - 1 &&
+      tickRect.y >= box.y - 1 &&
+      tickRect.x + tickRect.w <= box.x + box.w + 1 &&
+      tickRect.y + tickRect.h <= box.y + box.h + 1,
+    true
+  );
+  check(
+    `${scheme}: unchecked box keeps a visible border`,
+    px(measuredTick.uncheckedBox.borderTop) > 0 &&
+      measuredTick.uncheckedBox.borderColor !== 'rgba(0, 0, 0, 0)',
+    true
+  );
+
+  // The accent has to be vibrant enough that a white tick reads on the fill,
+  // which also keeps it readable as link text on the page background.
+  const accent = parseRgb(measuredTick.accent);
+  const before = parseRgb(ACCENT_BEFORE[scheme]);
+  accentSamples[scheme] = measuredTick.accent;
+  check(
+    `${scheme}: accent changed from ${ACCENT_BEFORE[scheme]} (${measuredTick.accent})`,
+    accent !== null &&
+      before !== null &&
+      accent.join() !== before.join(),
+    true
+  );
+  check(
+    `${scheme}: accent contrasts 3:1 or better with a white tick (` +
+      `${accent ? contrastRatio(accent, [255, 255, 255]).toFixed(2) : 'n/a'})`,
+    accent !== null && contrastRatio(accent, [255, 255, 255]) >= 3,
+    true
+  );
+}
+await page.emulateMedia({ colorScheme: 'light' });
+// Both palettes must really have been exercised, not one cached value twice.
+check(
+  'light and dark accents differ',
+  accentSamples.light !== undefined &&
+    accentSamples.dark !== undefined &&
+    accentSamples.light !== accentSamples.dark,
   true
 );
 

@@ -105,6 +105,14 @@ function splitRow(text: string): RowParts | null {
 }
 
 /**
+ * Line-relative ranges of a row's cells, outer pipes excluded. Inline rules run
+ * per cell against exactly these slices so no decoration can cross a `|`.
+ */
+export function tableCellRanges(text: string): Array<[number, number]> {
+  return splitRow(text)?.cells ?? [];
+}
+
+/**
  * Find contiguous GFM tables without re-scanning fences: the caller passes
  * the same predicate the index already uses for fenced/code lines.
  */

@@ -82,7 +82,7 @@ await page.waitForSelector('.cm-search', { state: 'hidden', timeout: 5000 });
 check('Escape closes the search panel', await panelVisible(), false);
 check('closing the panel keeps the document unchanged', await docContent(), textBeforeFind);
 
-// 4. Mod+N appends a fresh tab holding the default welcome document.
+// 4. Mod+N appends a fresh, EMPTY tab.
 const tabsBeforeNew = await tabCount();
 await page.click('.cm-content');
 await page.keyboard.press('Control+N');
@@ -99,7 +99,7 @@ await page.waitForFunction(
 );
 const newText = await page.locator('.cm-content').textContent();
 check('new tab is Untitled.md', await page.locator('.tab.active .tab-name').textContent(), 'Untitled.md');
-check('new tab shows the default welcome document', newText?.includes('Welcome'), true);
+check('new tab is empty', newText?.trim(), '');
 
 await page.close();
 await browser.close();

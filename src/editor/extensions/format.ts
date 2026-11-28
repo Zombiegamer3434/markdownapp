@@ -103,7 +103,7 @@ const URL_RE = /^(?:(?:https?|ftp):\/\/|mailto:|www\.)\S+$/i;
  * - Other selections become `[text]()` with the caret between the parens.
  * - An empty selection inserts `[]()` with the caret between the brackets.
  */
-const insertLink: Command = ({ state, dispatch }) => {
+export const insertLink: Command = ({ state, dispatch }) => {
   if (state.readOnly) return false;
 
   const spec = state.changeByRange((range) => {
@@ -139,11 +139,72 @@ const insertLink: Command = ({ state, dispatch }) => {
   return true;
 };
 
+/** Marker toggles shared by the keymap and the native Format menu. */
+export const toggleBold: Command = toggleMark('**');
+export const toggleItalic: Command = toggleMark('*');
+export const toggleStrike: Command = toggleMark('~~');
+export const toggleCode: Command = toggleMark('`');
+
+/** ATX heading prefix. CommonMark requires whitespace (or end of line) after it. */
+const HEADING_RE = /^(#{1,6})(?=[ \t]|$)[ \t]*/;
+
+/**
+ * Rewrite the leading `#`s of every selected line to `level`, or strip them
+ * for `0` (paragraph). One transaction covers all touched lines, so a menu
+ * pick is a single undo step.
+ */
+export function setHeading(level: 0 | 1 | 2 | 3 | 4 | 5 | 6): Command {
+  return ({ state, dispatch }) => {
+    if (state.readOnly) return false;
+
+    const changes: ChangeSpec[] = [];
+    const seen = new Set<number>();
+
+    for (const range of state.selection.ranges) {
+      const first = state.doc.lineAt(range.from).number;
+      const last = state.doc.lineAt(range.to).number;
+      for (let number = first; number <= last; number++) {
+        // A multi-range selection can cover the same line twice.
+        if (seen.has(number)) continue;
+        seen.add(number);
+
+        const line = state.doc.line(number);
+        const match = HEADING_RE.exec(line.text);
+        const current = match ? match[1].length : 0;
+        if (current === level) continue;
+
+        // Replace only the existing marker prefix (or insert one at the line
+        // start); the rest of the line is left untouched.
+        const prefixLength = match?.[0].length ?? 0;
+        const insert = level === 0 ? '' : `${'#'.repeat(level)} `;
+        changes.push({
+          from: line.from,
+          to: line.from + prefixLength,
+          insert
+        });
+      }
+    }
+
+    if (changes.length === 0) return false;
+    dispatch(state.update({ changes, scrollIntoView: true, userEvent: 'input.format' }));
+    return true;
+  };
+}
+
 /** Markdown shortcut keymap. Install before the default keymaps for precedence. */
 export const formatKeymap: Extension = keymap.of([
-  { key: 'Mod-b', run: toggleMark('**') },
-  { key: 'Mod-i', run: toggleMark('*') },
-  { key: 'Mod-e', run: toggleMark('`') },
-  { key: 'Mod-Shift-x', run: toggleMark('~~') },
-  { key: 'Mod-k', run: insertLink }
+  { key: 'Mod-b', run: toggleBold },
+  { key: 'Mod-i', run: toggleItalic },
+  { key: 'Mod-e', run: toggleCode },
+  { key: 'Mod-Shift-x', run: toggleStrike },
+  { key: 'Mod-k', run: insertLink },
+  // Mirror the native Format menu so headings/paragraph also work where the
+  // menu accelerator is not delivered (browser dev, non-macOS builds).
+  { key: 'Mod-1', run: setHeading(1) },
+  { key: 'Mod-2', run: setHeading(2) },
+  { key: 'Mod-3', run: setHeading(3) },
+  { key: 'Mod-4', run: setHeading(4) },
+  { key: 'Mod-5', run: setHeading(5) },
+  { key: 'Mod-6', run: setHeading(6) },
+  { key: 'Mod-Alt-0', run: setHeading(0) }
 ]);

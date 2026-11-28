@@ -1,4 +1,3 @@
-import { type Line } from '@codemirror/state';
 import { Decoration } from '@codemirror/view';
 import {
   LINK_RE,
@@ -7,6 +6,7 @@ import {
   isEscaped,
   overlapsClaimed,
   resolveReference,
+  type InlineSource,
   type LineContext,
   type PendingDeco
 } from '../context';
@@ -37,7 +37,7 @@ function linkDeco(
 }
 
 /** Markdown links: `[label](url)`, `[label][id]` and `[label][]`. */
-export function buildLinks(line: Line, ctx: LineContext): PendingDeco[] {
+export function buildLinks(line: InlineSource, ctx: LineContext): PendingDeco[] {
   const out: PendingDeco[] = [];
 
   for (const m of line.text.matchAll(LINK_RE)) {

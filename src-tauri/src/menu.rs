@@ -1,4 +1,10 @@
-//! Native File / Edit / View menus, and forwarding of menu picks to the UI.
+//! macOS menu bar (File / Edit / Format / View / Window / Help) and forwarding
+//! of custom menu picks to the UI.
+//!
+//! Items whose behaviour the OS already owns (undo, cut/paste, minimize,
+//! fullscreen, hide, services, …) use `PredefinedMenuItem` so they get the
+//! native role and shortcut. Everything else is a custom item with a stable
+//! id, forwarded as a `menu-*` event to the shell.
 
 use tauri::{
     menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
@@ -6,10 +12,48 @@ use tauri::{
 };
 
 /// Build the app menu. Runs once during builder setup.
+///
+/// On macOS the first submenu is the application menu, so it must stay
+/// "Whisper". Quit is a custom item (not `PredefinedMenuItem::quit`) because
+/// the shell's save guard has to run before the process exits.
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     Menu::with_items(
         app,
         &[
+            // ---- Whisper (application menu) --------------------------------
+            &Submenu::with_items(
+                app,
+                "Whisper",
+                true,
+                &[
+                    &PredefinedMenuItem::about(app, Some("About Whisper"), None)?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &MenuItem::with_id(
+                        app,
+                        "settings",
+                        "Settings\u{2026}",
+                        true,
+                        Some("CmdOrCtrl+,"),
+                    )?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &PredefinedMenuItem::services(app, Some("Services"))?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &PredefinedMenuItem::hide(app, Some("Hide Whisper"))?,
+                    &PredefinedMenuItem::hide_others(app, Some("Hide Others"))?,
+                    &PredefinedMenuItem::show_all(app, Some("Show All"))?,
+                    &PredefinedMenuItem::separator(app)?,
+                    // Custom quit: the close guard needs `menu-quit` first.
+                    &MenuItem::with_id(
+                        app,
+                        "quit",
+                        "Quit Whisper",
+                        true,
+                        Some("CmdOrCtrl+Q"),
+                    )?,
+                ],
+            )?,
+
+            // ---- File ------------------------------------------------------
             &Submenu::with_items(
                 app,
                 "File",
@@ -29,22 +73,12 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                         true,
                         Some("CmdOrCtrl+T"),
                     )?,
-                    &PredefinedMenuItem::separator(app)?,
                     &MenuItem::with_id(
                         app,
                         "open",
                         "Open\u{2026}",
                         true,
                         Some("CmdOrCtrl+O"),
-                    )?,
-                    &PredefinedMenuItem::separator(app)?,
-                    &MenuItem::with_id(app, "save", "Save", true, Some("CmdOrCtrl+S"))?,
-                    &MenuItem::with_id(
-                        app,
-                        "save-as",
-                        "Save As\u{2026}",
-                        true,
-                        Some("CmdOrCtrl+Shift+S"),
                     )?,
                     &PredefinedMenuItem::separator(app)?,
                     &MenuItem::with_id(
@@ -54,18 +88,18 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                         true,
                         Some("CmdOrCtrl+W"),
                     )?,
-                    &PredefinedMenuItem::separator(app)?,
-                    // A custom item, not `PredefinedMenuItem::quit`: quitting
-                    // must go through the frontend's save guard first.
+                    &MenuItem::with_id(app, "save", "Save", true, Some("CmdOrCtrl+S"))?,
                     &MenuItem::with_id(
                         app,
-                        "quit",
-                        "Quit Whisper",
+                        "save-as",
+                        "Save As\u{2026}",
                         true,
-                        Some("CmdOrCtrl+Q"),
+                        Some("CmdOrCtrl+Shift+S"),
                     )?,
                 ],
             )?,
+
+            // ---- Edit ------------------------------------------------------
             &Submenu::with_items(
                 app,
                 "Edit",
@@ -102,6 +136,104 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                     )?,
                 ],
             )?,
+
+            // ---- Format ----------------------------------------------------
+            // Paragraph deliberately uses Cmd+Opt+0: Cmd+0 already means
+            // "Actual Size" in View, and macOS users expect that to stay put.
+            &Submenu::with_items(
+                app,
+                "Format",
+                true,
+                &[
+                    &MenuItem::with_id(
+                        app,
+                        "heading-1",
+                        "Heading 1",
+                        true,
+                        Some("CmdOrCtrl+1"),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        "heading-2",
+                        "Heading 2",
+                        true,
+                        Some("CmdOrCtrl+2"),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        "heading-3",
+                        "Heading 3",
+                        true,
+                        Some("CmdOrCtrl+3"),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        "heading-4",
+                        "Heading 4",
+                        true,
+                        Some("CmdOrCtrl+4"),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        "heading-5",
+                        "Heading 5",
+                        true,
+                        Some("CmdOrCtrl+5"),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        "heading-6",
+                        "Heading 6",
+                        true,
+                        Some("CmdOrCtrl+6"),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        "paragraph",
+                        "Paragraph",
+                        true,
+                        Some("CmdOrCtrl+Alt+0"),
+                    )?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &MenuItem::with_id(
+                        app,
+                        "bold",
+                        "Bold",
+                        true,
+                        Some("CmdOrCtrl+B"),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        "italic",
+                        "Italic",
+                        true,
+                        Some("CmdOrCtrl+I"),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        "strike",
+                        "Strikethrough",
+                        true,
+                        Some("CmdOrCtrl+Shift+X"),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        "code",
+                        "Code",
+                        true,
+                        Some("CmdOrCtrl+E"),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        "link",
+                        "Link",
+                        true,
+                        Some("CmdOrCtrl+K"),
+                    )?,
+                ],
+            )?,
+
+            // ---- View ------------------------------------------------------
             &Submenu::with_items(
                 app,
                 "View",
@@ -131,6 +263,16 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                         true,
                         Some("CmdOrCtrl+0"),
                     )?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &MenuItem::with_id(
+                        app,
+                        "focus",
+                        "Focus Mode",
+                        true,
+                        None::<&str>,
+                    )?,
+                    &PredefinedMenuItem::separator(app)?,
+                    // Dev aid; the only Reload in the bar.
                     &MenuItem::with_id(
                         app,
                         "reload",
@@ -139,18 +281,44 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                         Some("CmdOrCtrl+R"),
                     )?,
                     &PredefinedMenuItem::separator(app)?,
-                    // muda parses "," as a character key, so the standard
-                    // Cmd+, accelerator is accepted on every platform.
+                    &PredefinedMenuItem::fullscreen(app, None)?,
+                ],
+            )?,
+
+            // ---- Window ----------------------------------------------------
+            &Submenu::with_items(
+                app,
+                "Window",
+                true,
+                &[
+                    &PredefinedMenuItem::minimize(app, None)?,
+                    // macOS calls this "Zoom"; the role is performZoom:.
+                    &PredefinedMenuItem::maximize(app, Some("Zoom"))?,
+                    &PredefinedMenuItem::separator(app)?,
+                    &PredefinedMenuItem::bring_all_to_front(app, None)?,
+                ],
+            )?,
+
+            // ---- Help ------------------------------------------------------
+            &Submenu::with_items(
+                app,
+                "Help",
+                true,
+                &[
                     &MenuItem::with_id(
                         app,
-                        "settings",
-                        "Settings\u{2026}",
+                        "github",
+                        "Whisper on GitHub",
                         true,
-                        Some("CmdOrCtrl+,"),
+                        None::<&str>,
                     )?,
-                    &PredefinedMenuItem::separator(app)?,
-                    &PredefinedMenuItem::fullscreen(app, None)?,
-                    &PredefinedMenuItem::minimize(app, None)?,
+                    &MenuItem::with_id(
+                        app,
+                        "markdown-help",
+                        "Markdown Reference",
+                        true,
+                        None::<&str>,
+                    )?,
                 ],
             )?,
         ],
@@ -169,11 +337,26 @@ pub fn handle_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
         "find" => Some("menu-find"),
         "find-next" => Some("menu-find-next"),
         "find-prev" => Some("menu-find-prev"),
+        "heading-1" => Some("menu-heading-1"),
+        "heading-2" => Some("menu-heading-2"),
+        "heading-3" => Some("menu-heading-3"),
+        "heading-4" => Some("menu-heading-4"),
+        "heading-5" => Some("menu-heading-5"),
+        "heading-6" => Some("menu-heading-6"),
+        "paragraph" => Some("menu-paragraph"),
+        "bold" => Some("menu-bold"),
+        "italic" => Some("menu-italic"),
+        "strike" => Some("menu-strike"),
+        "code" => Some("menu-code"),
+        "link" => Some("menu-link"),
         "zoom-in" => Some("menu-zoom-in"),
         "zoom-out" => Some("menu-zoom-out"),
         "zoom-reset" => Some("menu-zoom-reset"),
+        "focus" => Some("menu-focus"),
         "reload" => Some("menu-reload"),
         "settings" => Some("menu-settings"),
+        "github" => Some("menu-github"),
+        "markdown-help" => Some("menu-markdown-help"),
         "quit" => Some("menu-quit"),
         _ => None,
     };

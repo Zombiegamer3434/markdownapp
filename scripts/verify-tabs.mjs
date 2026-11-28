@@ -99,6 +99,153 @@ check('close shortcut returns to one tab', await countTabs(), 1);
 check('remaining tab is the first document', await activeName(), 'Untitled.md');
 check('dirty tab prompted before closing', dialogs.length > 0, true);
 
+// The new-tab button lives outside the scrolling tablist so it never moves.
+const newTabButton = page.locator('.tabs-bar > button.tab-new');
+check('new tab button exists', await newTabButton.count(), 1);
+check('new tab button is visible', await newTabButton.isVisible(), true);
+check('new tab button title names the shortcut', await newTabButton.getAttribute('title'), 'New tab (⌘T)');
+check('new tab button has an aria-label', await newTabButton.getAttribute('aria-label'), 'New tab');
+check(
+  'new tab button is outside the tablist',
+  await page.locator('[role="tablist"] button[aria-label="New tab"]').count(),
+  0
+);
+const newTabBox = await newTabButton.boundingBox();
+check(
+  'new tab button is at least 24x24',
+  newTabBox !== null && newTabBox.width >= 24 && newTabBox.height >= 24,
+  true
+);
+
+const defaultUntitled = await page.evaluate(
+  () => window.__whisperTabs.state().docs[0].content
+);
+check('launch tab still shows the welcome text', defaultUntitled.includes('Welcome'), true);
+const beforeClick = await page.evaluate(() => window.__whisperTabs.state());
+
+await newTabButton.click();
+await page.waitForFunction(
+  (n) => document.querySelectorAll('.tab').length === n + 1,
+  beforeClick.docs.length,
+  { timeout: 5000 }
+);
+const afterClick = await page.evaluate(() => window.__whisperTabs.state());
+check('clicking + adds exactly one tab', afterClick.docs.length, beforeClick.docs.length + 1);
+check('the new tab is active', afterClick.activeIndex, afterClick.docs.length - 1);
+check('the new tab is Untitled.md', afterClick.docs[afterClick.activeIndex].name, 'Untitled.md');
+check(
+  'the new tab has empty content',
+  afterClick.docs[afterClick.activeIndex].content,
+  ''
+);
+const newTabText = await content();
+check('the new tab editor is empty', (newTabText ?? '').trim(), '');
+
+await page.waitForFunction(
+  () => document.activeElement?.classList.contains('cm-content') === true,
+  null,
+  { timeout: 5000 }
+);
+check(
+  'focus returns to the editor after the click',
+  await page.evaluate(() => document.activeElement?.classList.contains('cm-content') === true),
+  true
+);
+
+// Enter must work too: focus the button explicitly then activate it.
+await newTabButton.focus();
+check(
+  'new tab button can take keyboard focus',
+  await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'New tab'),
+  true
+);
+const beforeEnter = await countTabs();
+await page.keyboard.press('Enter');
+await page.waitForFunction(
+  (n) => document.querySelectorAll('.tab').length === n + 1,
+  beforeEnter,
+  { timeout: 5000 }
+);
+check('Enter on the button adds one tab', await countTabs(), beforeEnter + 1);
+
+// Overflow: long names force horizontal scrolling inside .tabs only.
+const names = Array.from({ length: 14 }, (_, i) => `overflowing-document-with-a-long-name-${i}.md`);
+await page.evaluate(async (names) => {
+  for (const name of names) {
+    await window.__whisperTabs.openDoc(name, `# ${name}\n\noverflow body`);
+  }
+}, names);
+await page.waitForFunction(
+  (n) => document.querySelectorAll('.tab').length === n,
+  beforeEnter + 1 + names.length,
+  { timeout: 15000 }
+);
+const overflow = await page.evaluate(() => {
+  const strip = document.querySelector('.tabs');
+  const button = document.querySelector('.tabs-bar > button.tab-new');
+  if (!strip || !button) return null;
+  const rect = button.getBoundingClientRect();
+  return {
+    scrolls: strip.scrollWidth > strip.clientWidth,
+    buttonRight: rect.right,
+    buttonLeft: rect.left,
+    viewport: window.innerWidth
+  };
+});
+check('the tab strip overflows horizontally', overflow?.scrolls, true);
+check('new tab button stays inside the viewport', (overflow?.buttonRight ?? Infinity) <= (overflow?.viewport ?? 0), true);
+
+await page.evaluate(() => {
+  const strip = document.querySelector('.tabs');
+  if (strip) strip.scrollLeft = strip.scrollWidth;
+});
+check('new tab button is still visible at the end of the scroll', await newTabButton.isVisible(), true);
+const afterScroll = await newTabButton.boundingBox();
+check('new tab button keeps its position while tabs scroll',
+  afterScroll !== null && newTabBox !== null && Math.abs(afterScroll.x - newTabBox.x) < 1,
+  true
+);
+
+// The dirty-close prompt (now the confirm helper) must honour a decline.
+await page.evaluate(() => {
+  window.__confirmCalls = [];
+  window.__confirmResult = false;
+  window.__whisperTabs.setConfirm((message) => {
+    window.__confirmCalls.push(message);
+    return window.__confirmResult;
+  });
+});
+await page.click('.cm-content');
+await page.keyboard.type('unsaved addition');
+await page.waitForSelector('.tab.active .tab-dirty', { timeout: 3000 });
+const tabsBeforeDecline = await countTabs();
+const activeBeforeDecline = await activeName();
+await page.evaluate(() => {
+  window.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true })
+  );
+});
+await page.waitForFunction(() => window.__confirmCalls.length === 1, null, { timeout: 5000 });
+check('dirty close asks through the confirm helper', await page.evaluate(() => window.__confirmCalls.length), 1);
+check(
+  'close prompt mentions unsaved changes',
+  (await page.evaluate(() => window.__confirmCalls))[0].includes('unsaved changes'),
+  true
+);
+check('declining the close keeps the tab', await countTabs(), tabsBeforeDecline);
+check('declined tab is still active', await activeName(), activeBeforeDecline);
+
+await page.evaluate(() => {
+  window.__confirmResult = true;
+});
+await page.evaluate(() => {
+  window.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true })
+  );
+});
+await page.waitForFunction(() => window.__confirmCalls.length === 2, null, { timeout: 5000 });
+check('accepting the close removes the tab', await countTabs(), tabsBeforeDecline - 1);
+
 await page.close();
 await browser.close();
 

@@ -6,7 +6,8 @@ import {
   EditorView,
   drawSelection,
   keymap,
-  highlightActiveLine
+  highlightActiveLine,
+  type Command
 } from '@codemirror/view';
 import {
   defaultKeymap,
@@ -28,7 +29,15 @@ import {
 } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { smoothCursor } from '../editor/cursor/smoothCursor';
-import { formatKeymap } from '../editor/extensions/format';
+import {
+  formatKeymap,
+  insertLink as insertLinkCommand,
+  setHeading as setHeadingCommand,
+  toggleBold as toggleBoldCommand,
+  toggleCode as toggleCodeCommand,
+  toggleItalic as toggleItalicCommand,
+  toggleStrike as toggleStrikeCommand
+} from '../editor/extensions/format';
 import { taskToggle } from '../editor/extensions/taskToggle';
 import { listEditing } from '../editor/extensions/listEnter';
 import { openExternalUrl } from '../files';
@@ -144,4 +153,37 @@ export function findNextMatch(view: EditorView): boolean {
 
 export function findPreviousMatch(view: EditorView): boolean {
   return findPrevious(view);
+}
+
+/* Format actions for the native Format menu. They take an EditorView so the
+   shell never imports CodeMirror commands directly. */
+function runFormat(view: EditorView, command: Command): void {
+  command(view);
+}
+
+export function formatBold(view: EditorView): void {
+  runFormat(view, toggleBoldCommand);
+}
+
+export function formatItalic(view: EditorView): void {
+  runFormat(view, toggleItalicCommand);
+}
+
+export function formatStrike(view: EditorView): void {
+  runFormat(view, toggleStrikeCommand);
+}
+
+export function formatCode(view: EditorView): void {
+  runFormat(view, toggleCodeCommand);
+}
+
+export function formatLink(view: EditorView): void {
+  runFormat(view, insertLinkCommand);
+}
+
+export function formatHeading(
+  view: EditorView,
+  level: 0 | 1 | 2 | 3 | 4 | 5 | 6
+): void {
+  runFormat(view, setHeadingCommand(level));
 }

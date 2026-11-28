@@ -1,9 +1,9 @@
-import { type Line } from '@codemirror/state';
 import { Decoration, WidgetType } from '@codemirror/view';
 import {
   claimSpan,
   isEscaped,
   overlapsClaimed,
+  type InlineSource,
   type LineContext,
   type PendingDeco
 } from '../context';
@@ -116,7 +116,7 @@ function tagDeco(
   return { from: start, to: end, deco: Decoration.replace({}) };
 }
 
-export function buildHtml(line: Line, ctx: LineContext): PendingDeco[] {
+export function buildHtml(line: InlineSource, ctx: LineContext): PendingDeco[] {
   const out: PendingDeco[] = [];
   const stack: OpenTag[] = [];
 

@@ -6,6 +6,15 @@ export type PendingDeco = { from: number; to: number; deco: Decoration };
 /** Map a markdown image src (often a relative path) to a URL the webview can load. */
 export type ResolveImage = (src: string) => string;
 
+/**
+ * The parts of a document line an inline rule reads. A table cell is rendered
+ * as a bounded slice inside one line, so rules take this shape instead of a
+ * full `Line`: the slice's `from`/`to` are the cell bounds and `text` is the
+ * cell source, which keeps every match away from the `|` delimiters and the
+ * neighbouring cells.
+ */
+export type InlineSource = Pick<Line, 'from' | 'to' | 'text'>;
+
 /** First/last flags for a content row inside a fenced code block. */
 export interface CodeLineInfo {
   first: boolean;
@@ -175,6 +184,9 @@ export function resolveReference(
 }
 
 /** Start offset of a regex match within a line. */
-export function matchStart(line: Line, match: RegExpExecArray | RegExpMatchArray): number {
+export function matchStart(
+  line: InlineSource,
+  match: RegExpExecArray | RegExpMatchArray
+): number {
   return line.from + (match.index ?? 0);
 }

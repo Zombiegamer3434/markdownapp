@@ -1,8 +1,8 @@
-import { type Line } from '@codemirror/state';
 import { Decoration } from '@codemirror/view';
 import {
   claimSpan,
   overlapsClaimed,
+  type InlineSource,
   type LineContext,
   type PendingDeco
 } from '../context';
@@ -30,7 +30,7 @@ function trimUrl(raw: string): string {
   return url;
 }
 
-export function buildAutolinks(line: Line, ctx: LineContext): PendingDeco[] {
+export function buildAutolinks(line: InlineSource, ctx: LineContext): PendingDeco[] {
   const out: PendingDeco[] = [];
 
   for (const m of line.text.matchAll(ANGLE_AUTOLINK_RE)) {

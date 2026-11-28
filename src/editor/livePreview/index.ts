@@ -1,6 +1,7 @@
 import {
   type EditorState,
   type Extension,
+  type Line,
   type Text
 } from '@codemirror/state';
 import {
@@ -17,6 +18,7 @@ import {
   activeLinesKey,
   lineDeco,
   type CodeLineInfo,
+  type InlineSource,
   type LineContext,
   type PendingDeco,
   type ResolveImage
@@ -39,7 +41,7 @@ import { buildFences } from './blocks/fences';
 import { buildHr } from './blocks/hr';
 import { buildImages } from './blocks/images';
 import { buildQuotes } from './blocks/quotes';
-import { buildTable, collectTables } from './blocks/tables';
+import { buildTable, collectTables, tableCellRanges } from './blocks/tables';
 
 export interface LiveRenderOptions {
   /** Map a markdown image src (often a relative path) to a URL the webview can load. */
@@ -151,6 +153,81 @@ function collectCodeBlocks(doc: Text): CodeBlocks {
   return { fence, content };
 }
 
+/* ---- Inline rules ---- */
+
+type InlineRule = (line: InlineSource, ctx: LineContext) => PendingDeco[];
+
+/**
+ * The inline chain, in precedence order: earlier, more specific constructs
+ * claim spans so later inline rules skip them. Backtick spans outrank
+ * links/images in CommonMark, so `` `[a](b)` `` must stay code. Escapes come
+ * before the rules they suppress (`\*` is literal); images/links before
+ * autolinks so a URL inside `[label](url)` is not marked a second time.
+ */
+const INLINE_RULES: InlineRule[] = [
+  buildCode,
+  buildEscapes,
+  buildImages,
+  buildLinks,
+  buildAutolinks,
+  buildHtml,
+  buildEntities,
+  buildInlinePlugins,
+  buildEmphasis,
+  buildTypography
+];
+
+/**
+ * Run the inline chain over one source span. The chain is shared by normal
+ * lines and table cells; a cell passes a bounded slice of its line.
+ */
+function buildInlineRules(line: InlineSource, ctx: LineContext): PendingDeco[] {
+  const out: PendingDeco[] = [];
+  for (const rule of INLINE_RULES) {
+    out.push(...rule(line, ctx));
+    // A rule may only claim text it was given. Enforcing that here keeps a
+    // claim made in one table cell from suppressing a later rule in the next.
+    ctx.claimed = ctx.claimed.filter(
+      (claim) => claim.from >= line.from && claim.to <= line.to
+    );
+  }
+  return out;
+}
+
+/**
+ * Render inline markdown inside each cell of a previewed table row.
+ *
+ * The row chrome (line class, `.ty-cell` width marks, `│` widgets) is already
+ * built. Each cell is then handed to the inline chain as a bounded source
+ * slice: the slice keeps regex matches from spanning a pipe or crossing into
+ * a neighbouring cell, and the range filter drops any decoration a rule
+ * returns outside it. Pipes and cell geometry therefore stay untouched.
+ */
+function buildTableCellInline(line: Line, base: LineContext): PendingDeco[] {
+  const out: PendingDeco[] = [];
+
+  for (const [from, to] of tableCellRanges(line.text)) {
+    if (to <= from) continue;
+    const cellFrom = line.from + from;
+    const cellTo = line.from + to;
+    const cell: InlineSource = {
+      from: cellFrom,
+      to: cellTo,
+      text: line.text.slice(from, to)
+    };
+    // Claims are per cell: a code span, link or escape in one cell must not
+    // silence the same-looking syntax in a sibling cell.
+    const cellCtx: LineContext = { ...base, claimed: [] };
+
+    for (const deco of buildInlineRules(cell, cellCtx)) {
+      if (deco.from < cellFrom || deco.to > cellTo) continue;
+      out.push(deco);
+    }
+  }
+
+  return out;
+}
+
 /* ---- Decoration building ---- */
 
 /**
@@ -225,15 +302,20 @@ export function buildLiveDecorations(
 
     const tableRow = tableRows.get(ln);
     if (tableRow) {
-      pending.push(
-        ...buildTable(
-          line,
-          { active: activeLines.has(ln), claimed: [], resolveImage, references },
-          tableRow
-        )
-      );
-      // Table rows keep their cell source as-is; only the pipes and row chrome
-      // are decorated, so later inline rules must not claim the same spans.
+      const active = activeLines.has(ln);
+      const tableCtx: LineContext = {
+        active,
+        claimed: [],
+        resolveImage,
+        references
+      };
+      pending.push(...buildTable(line, tableCtx, tableRow));
+      // The active row stays raw so its source is editable, and the delimiter
+      // row is collapsed chrome. Only previewed header/body cells get inline
+      // rendering; `.ty-cell`/`.ty-pipe` above are never re-claimed here.
+      if (!active && tableRow.role !== 'delim') {
+        pending.push(...buildTableCellInline(line, tableCtx));
+      }
       continue;
     }
 
@@ -275,23 +357,11 @@ export function buildLiveDecorations(
     // Active line: show raw markdown, nothing hidden beyond the heading size.
     if (ctx.active) continue;
 
-    // Rule order matters: earlier, more specific constructs claim spans so
-    // later inline rules skip them. Backtick spans outrank links/images in
-    // CommonMark, so `` `[a](b)` `` must stay code. Escapes come before the
-    // rules they suppress (`\*` is literal); images/links before autolinks so
-    // a URL inside `[label](url)` is not marked a second time.
+    // Block markers claim their prefix before the inline chain runs; the
+    // shared chain (see `INLINE_RULES`) keeps its own precedence.
     pending.push(...buildTasks(line, ctx));
     pending.push(...buildLists(line, ctx));
-    pending.push(...buildCode(line, ctx));
-    pending.push(...buildEscapes(line, ctx));
-    pending.push(...buildImages(line, ctx));
-    pending.push(...buildLinks(line, ctx));
-    pending.push(...buildAutolinks(line, ctx));
-    pending.push(...buildHtml(line, ctx));
-    pending.push(...buildEntities(line, ctx));
-    pending.push(...buildInlinePlugins(line, ctx));
-    pending.push(...buildEmphasis(line, ctx));
-    pending.push(...buildTypography(line, ctx));
+    pending.push(...buildInlineRules(line, ctx));
     pending.push(...buildHardBreak(line, ctx));
   }
 

@@ -501,7 +501,249 @@ console.log(
     `row heights ${narrowUserRows.map((r) => Math.round(r.height)).join(', ')}px`
 );
 
+/* ---- Inline markdown inside table cells --------------------------------
+ * Reported bug: `| **bold** |` kept its `**` markers, because table rows
+ * skipped every inline rule. The table chrome is still built once per row;
+ * each previewed cell is then handed to the shared inline chain as a bounded
+ * slice of the line, so matches can never cross a `|` or a cell boundary.
+ *
+ * This fixture pins the rendered result: markers hidden, entity/emoji/plugins
+ * decoded, link label marked and its URL hidden, inline code tinted, images
+ * intact, pipe widgets untouched, and the fixed cell geometry unchanged.
+ */
+const GIF =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+const inlineFixture = [
+  '| Style | Link | Code |',
+  '| --- | --- | --- |',
+  '| **bold** and *italic* | [label](https://example.com) | `x = 1` |',
+  `| ~~gone~~ and :smile: | ![alt](${GIF}) | H~2~O and 29^th^ |`,
+  '| A &amp; B | ==mark== and ++ins++ | 2 \\* 3 |',
+  '',
+  'Tail line so the whole table is in preview state.'
+].join('\n');
+
+await page.setViewportSize({ width: 1100, height: 900 });
+await page.evaluate(async (content) => {
+  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
+  await window.__whisperTabs.openDoc('inline-cells.md', content);
+}, inlineFixture);
+await page.waitForTimeout(400);
+await page.click('.cm-content');
+await page.keyboard.press('Control+End');
+await page.waitForTimeout(300);
+
+const inlineTable = await page.evaluate(() => {
+  const rows = [
+    ...document.querySelectorAll('.cm-line.ty-table-header, .cm-line.ty-table-row')
+  ];
+  return rows.map((row) => {
+    return {
+      text: row.textContent ?? '',
+      pipes: row.querySelectorAll('.ty-pipe').length,
+      cells: [...row.querySelectorAll('.ty-cell')].map((cell) => {
+        const rect = cell.getBoundingClientRect();
+        const code = cell.querySelector('.ty-code');
+        const strong = [...cell.querySelectorAll('*')].some(
+          (el) =>
+            Number(getComputedStyle(el).fontWeight) >= 600 &&
+            (el.textContent ?? '').includes('bold')
+        );
+        return {
+          text: cell.textContent ?? '',
+          x: Math.round(rect.x),
+          width: Math.round(rect.width),
+          top: rect.top,
+          align: getComputedStyle(cell).textAlign,
+          scrollWidth: cell.scrollWidth,
+          clientWidth: cell.clientWidth,
+          link: cell.querySelector('.ty-link')?.textContent ?? null,
+          codeFont: code ? getComputedStyle(code).fontFamily : null,
+          strong,
+          strike: !!cell.querySelector('.ty-strike'),
+          sub: (cell.querySelector('.ty-sub')?.textContent ?? null),
+          sup: (cell.querySelector('.ty-sup')?.textContent ?? null),
+          mark: (cell.querySelector('.ty-mark')?.textContent ?? null),
+          ins: (cell.querySelector('.ty-ins')?.textContent ?? null),
+          image: !!cell.querySelector('.ty-image img'),
+          emoji: cell.textContent?.includes('😄') ?? false
+        };
+      })
+    };
+  });
+});
+
+check('inline fixture renders one header + three body rows', inlineTable.length, 4);
+const inlineCells = inlineTable.flatMap((row) => row.cells);
+check(
+  'inline fixture: every row keeps its inner pipe widgets',
+  inlineTable.every((row) => row.pipes === 2),
+  true
+);
+check(
+  'inline fixture: no raw pipe inside a rendered cell',
+  inlineCells.every((cell) => !cell.text.includes('|')),
+  true
+);
+
+// Rows 0-2 are the reported constructs; row 3 deliberately escapes a star,
+// so the marker sweep stops at row 2.
+const markerRows = inlineTable.slice(0, 3);
+const markerText = markerRows.flatMap((row) => row.cells.map((c) => c.text));
+const leaked = markerText.filter((text) =>
+  /\*\*|~~|`|\[|\]\(|:smile:|\*italic\*/.test(text)
+);
+check(
+  'inline fixture: emphasis/strike/code/link/emoji markers are hidden',
+  leaked.length,
+  0
+);
+check(
+  'inline fixture: no link URL leaks into a cell',
+  markerText.some((text) => text.includes('https://')),
+  false
+);
+// A single `*` must only survive where the source escaped it (row 3).
+check(
+  'inline fixture: no stray star in the rendered rows',
+  markerText.filter((text) => text.includes('*')).length,
+  0
+);
+
+const boldCell = inlineCells.find((cell) => cell.text.includes('bold'));
+check('inline fixture: bold cell keeps only its text', boldCell?.text.trim(), 'bold and italic');
+check('inline fixture: bold text is rendered bold', boldCell?.strong, true);
+check(
+  'inline fixture: italic text keeps its emphasis style',
+  await page.evaluate(() => {
+    const cell = [...document.querySelectorAll('.ty-cell')].find((c) =>
+      (c.textContent ?? '').includes('italic')
+    );
+    if (!cell) return null;
+    return [...cell.querySelectorAll('*')].some(
+      (el) =>
+        getComputedStyle(el).fontStyle === 'italic' &&
+        (el.textContent ?? '').includes('italic')
+    );
+  }),
+  true
+);
+
+const linkCell = inlineCells.find((cell) => cell.text.trim() === 'label');
+check('inline fixture: link cell renders only its label', linkCell?.text.trim(), 'label');
+check('inline fixture: link label is a .ty-link', linkCell?.link, 'label');
+
+const codeCell = inlineCells.find((cell) => cell.text.includes('x = 1'));
+check('inline fixture: inline code hides its backticks', codeCell?.text.trim(), 'x = 1');
+check(
+  'inline fixture: inline code keeps a monospace .ty-code span',
+  /mono/i.test(codeCell?.codeFont ?? ''),
+  true
+);
+
+const strikeCell = inlineCells.find((cell) => cell.text.includes('gone'));
+check('inline fixture: strikethrough hides ~~ and styles the text', strikeCell?.strike, true);
+check('inline fixture: emoji shortcode renders as an emoji', strikeCell?.emoji, true);
+
+const imageCell = inlineCells.find((cell) => cell.text.trim() === '');
+check('inline fixture: image cell renders the image widget', imageCell?.image, true);
+
+const subCell = inlineCells.find((cell) => cell.sub !== null);
+check('inline fixture: subscript renders inside a cell', subCell?.sub, '2');
+check('inline fixture: superscript renders inside a cell', subCell?.sup, 'th');
+
+check(
+  'inline fixture: entity decodes inside a cell',
+  inlineCells.some((cell) => cell.text.includes('A & B')),
+  true
+);
+check(
+  'inline fixture: ==mark== renders inside a cell',
+  inlineCells.some((cell) => cell.mark === 'mark'),
+  true
+);
+check(
+  'inline fixture: ++ins++ renders inside a cell',
+  inlineCells.some((cell) => cell.ins === 'ins'),
+  true
+);
+check(
+  'inline fixture: backslash escape survives as literal text',
+  inlineCells.some((cell) => cell.text.trim() === '2 * 3'),
+  true
+);
+
+// Geometry: the widest raw cell still sets the column, every row agrees on the
+// column x/width, both cells of a row share one top, and nothing is clipped.
+const inlineColumnXs = inlineTable.map((row) => row.cells.map((cell) => cell.x));
+const inlineColumnWidths = inlineTable.map((row) =>
+  row.cells.map((cell) => cell.width)
+);
+check(
+  'inline fixture: column x positions align across rows',
+  [0, 1, 2].every(
+    (i) => new Set(inlineColumnXs.map((row) => row[i])).size === 1
+  ),
+  true
+);
+check(
+  'inline fixture: column widths stay identical across rows',
+  [0, 1, 2].every(
+    (i) => new Set(inlineColumnWidths.map((row) => row[i])).size === 1
+  ),
+  true
+);
+check(
+  'inline fixture: rows keep both cells on one visual line top',
+  inlineTable.every(
+    (row) =>
+      Math.max(...row.cells.map((c) => c.top)) -
+        Math.min(...row.cells.map((c) => c.top)) <=
+      1
+  ),
+  true
+);
+const inlineClipped = inlineCells.filter(
+  (cell) => cell.scrollWidth > cell.clientWidth + 1
+);
+check('inline fixture: no cell is clipped or ellipsized', inlineClipped.length, 0);
+check(
+  'inline fixture: alignment is unchanged',
+  inlineCells.every((cell) => cell.align === 'left'),
+  true
+);
+const inlineFit = await wrapFit();
+check(
+  'inline fixture: table fits the text column (no horizontal scroll)',
+  inlineFit.scrollWidth <= inlineFit.clientWidth + 1,
+  true
+);
+
+// The active row must stay raw: clicking a cell drops the preview decoration
+// for that line so the markdown source is editable again.
+const firstBodyCell = await page.evaluate(() => {
+  const cell = document.querySelector('.cm-line.ty-table-row .ty-cell');
+  if (!cell) return null;
+  const rect = cell.getBoundingClientRect();
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+});
+if (!firstBodyCell) {
+  failures.push('inline fixture: no body cell to activate');
+} else {
+  await page.mouse.click(firstBodyCell.x, firstBodyCell.y);
+  await page.waitForTimeout(150);
+  const activeText = await page.evaluate(
+    () => document.querySelector('.cm-line.cm-activeLine')?.textContent ?? null
+  );
+  check(
+    'inline fixture: active row keeps its raw markdown',
+    typeof activeText === 'string' && activeText.includes('**bold**'),
+    true
+  );
+}
+
 await page.close();
+
 await browser.close();
 
 if (errors.length > 0) console.log('errors:', errors);

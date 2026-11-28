@@ -83,6 +83,20 @@
   pointer-events: none;
 }
 
+/* Tick geometry in ems, so it tracks the body font instead of the screen.
+   The glyph is an L: the short arm runs along the bottom edge (width) and the
+   long arm up the right edge (height), 1.7x longer so it reads as a checkmark
+   rather than a balanced corner. Both arms share one stroke weight, thick
+   enough to hold up against the accent fill at 16px. */
+.cm-line.ty-task {
+  --task-tick-short: 0.26em;
+  --task-tick-long: 0.44em;
+  --task-stroke: 0.125em; /* 2px at the 16px body size */
+  /* Below 45deg the long arm climbs steeper than the short one falls, which is
+     what separates a tick from two equal clock hands. */
+  --task-tick-angle: 38deg;
+}
+
 .cm-line.ty-task::before {
   content: '';
   /* Centre a 1em box in the first line box, even when the item wraps. */
@@ -102,18 +116,31 @@
     border-color 160ms ease;
 }
 
-/* The tick is two borders rotated 45deg: an L whose corner becomes the check's
-   vertex. It starts shrunken and invisible, then grows after the fill has
-   landed so the click reads as "fill, then check". */
+/* The tick is two borders rotated: an L whose corner becomes the check's
+   vertex. Only the right and bottom edges draw, so the corner sits at the
+   bottom of the glyph and the long arm rises to the top-right. It starts
+   shrunken and invisible, then grows after the fill has landed so the click
+   reads as "fill, then check". */
 .cm-line.ty-task::after {
   content: '';
-  top: calc((var(--editor-line-height, 1.75) * 1em - 0.5em) / 2);
-  left: calc(var(--ty-indent, 0) * 0.5em + 0.36em);
-  width: 0.28em;
-  height: 0.5em;
-  border-right: 1.5px solid var(--bg);
-  border-bottom: 1.5px solid var(--bg);
-  transform: scale(0.4) rotate(45deg);
+  /* Centre the border box in the 1em square. The rotation pivots about that
+     same centre, so the rotated glyph stays centred in the box. */
+  top: calc(
+    (var(--editor-line-height, 1.75) * 1em - var(--task-tick-long)) / 2
+  );
+  left: calc(
+    var(--ty-indent, 0) * 0.5em + (1em - var(--task-tick-short)) / 2
+  );
+  box-sizing: border-box;
+  width: var(--task-tick-short);
+  height: var(--task-tick-long);
+  /* White on the accent fill in both themes: the tick must not follow --bg,
+     which flips with the theme while the fill stays saturated blue. Keep all
+     four sides the same colour so `border-color` stays a single value. */
+  border: 0 solid rgb(255 255 255);
+  border-right-width: var(--task-stroke);
+  border-bottom-width: var(--task-stroke);
+  transform: scale(0.4) rotate(var(--task-tick-angle));
   /* Keep the rotation centred on the box rather than the element's corner. */
   transform-origin: center;
   opacity: 0;
@@ -132,7 +159,7 @@
 }
 
 .cm-line.ty-task-done::after {
-  transform: scale(1) rotate(45deg);
+  transform: scale(1) rotate(var(--task-tick-angle));
   opacity: 1;
 }
 

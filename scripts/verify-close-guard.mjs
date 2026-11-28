@@ -42,6 +42,25 @@ const tabNames = () => page.locator('.tab .tab-name').allTextContents();
 const activeName = () => page.locator('.tab.active .tab-name').textContent();
 const editorText = () => api(() => window.__whisperTabs.editorText());
 
+// Destructive prompts now go through `confirmDiscard`; a native dialog cannot be
+// driven headlessly, so install the dev stub and record every message.
+check('confirm override is exposed', await api(() => typeof window.__whisperTabs.setConfirm), 'function');
+const installConfirmStub = (accept) =>
+  api((result) => {
+    window.__confirmCalls = [];
+    window.__confirmResult = result;
+    window.__whisperTabs.setConfirm((message) => {
+      window.__confirmCalls.push(message);
+      return window.__confirmResult;
+    });
+  }, accept);
+const confirmCalls = () => api(() => window.__confirmCalls);
+const setConfirmResult = (accept) =>
+  api((result) => {
+    window.__confirmResult = result;
+  }, accept);
+await installConfirmStub(true);
+
 // 1. A pristine untitled tab must not block quitting.
 check('fresh untitled tab is saveable', await api(() => window.__whisperTabs.hasUnsaveable()), false);
 
@@ -52,13 +71,45 @@ await page.waitForFunction(() => window.__whisperTabs.hasUnsaveable(), null, { t
 check('typed untitled tab is unsaveable', await api(() => window.__whisperTabs.hasUnsaveable()), true);
 check('dirty dot is visible', await page.locator('.tab.active .tab-dirty').count(), 1);
 
-// 3. A dirty tab that has a path is autosaved, so it is not unsaveable.
+// 2b. Quit must prompt once there is work that cannot be autosaved, and a
+// decline must keep both the document and its edits.
+await setConfirmResult(false);
+await api(() => window.__whisperTabs.quit());
+check('quit prompts for unsaved work', (await confirmCalls()).length, 1);
+check(
+  'quit prompt mentions unsaved changes',
+  (await confirmCalls())[0]?.includes('unsaved changes'),
+  true
+);
+check('declining quit keeps the document', await api(() => window.__whisperTabs.state().docs.length), 1);
+check('declining quit leaves the tab dirty', await api(() => window.__whisperTabs.hasUnsaveable()), true);
+
+// 3. Closing the dirty tab uses the same prompt: decline keeps it, accept
+// closes it. A pristine replacement tab is left behind.
+await setConfirmResult(false);
 await api(() => window.__whisperTabs.closeTab(0));
-await page.waitForFunction(() => document.querySelectorAll('.tab').length === 1, null, {
-  timeout: 5000
-});
-check('closing the dirty tab asked first', dialogs.length > 0, true);
+check('closing the dirty tab asked first', (await confirmCalls()).length, 2);
+check('declined close keeps the tab', await api(() => window.__whisperTabs.state().docs.length), 1);
+check(
+  'declined close keeps the edits',
+  await api(() => window.__whisperTabs.editorText().includes('untitled edits')),
+  true
+);
+
+await setConfirmResult(true);
+await api(() => window.__whisperTabs.closeTab(0));
+await page.waitForFunction(
+  () => window.__whisperTabs.state().docs.length === 1 && !window.__whisperTabs.hasUnsaveable(),
+  null,
+  { timeout: 5000 }
+);
+check('accepted close removes the tab', (await confirmCalls()).length, 3);
 check('replacement untitled tab is saveable', await api(() => window.__whisperTabs.hasUnsaveable()), false);
+check(
+  'replacement tab starts empty',
+  await api(() => window.__whisperTabs.state().docs[0].content),
+  ''
+);
 
 await api(() =>
   window.__whisperTabs.openDoc(
@@ -140,6 +191,7 @@ const closeIndex = await api(() => {
   const docs = window.__whisperTabs.state().docs;
   return docs.findIndex((doc) => doc.name === 'a.md');
 });
+const callsBeforePristineClose = (await confirmCalls()).length;
 const closeResult = await api(async (index) => {
   const before = window.__whisperTabs.state().docs.length;
   // Two clicks on the same tab, neither awaited: the stable id must make the
@@ -151,7 +203,7 @@ const closeResult = await api(async (index) => {
   return { before, after: window.__whisperTabs.state().docs.length };
 }, closeIndex);
 check('double close removes exactly one tab', closeResult.after, closeResult.before - 1);
-check('closing a pristine tab asks nothing', dialogs.length, 1);
+check('closing a pristine tab asks nothing', (await confirmCalls()).length, callsBeforePristineClose);
 await page.waitForFunction(
   () => !Array.from(document.querySelectorAll('.tab .tab-name')).some((el) => el.textContent === 'a.md'),
   null,

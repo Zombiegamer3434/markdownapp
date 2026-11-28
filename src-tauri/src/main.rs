@@ -1,12 +1,17 @@
 //! Whisper — minimal Tauri 2 backend for a markdown app.
 //!
 //! Responsibilities:
-//! - native File / Edit / View menus. Menu picks are forwarded to the
-//!   frontend as `menu-new`, `menu-new-tab`, `menu-open`, `menu-save`,
-//!   `menu-save-as`, `menu-close-tab`, `menu-find`, `menu-find-next`,
-//!   `menu-find-prev`, `menu-zoom-in`, `menu-zoom-out`, `menu-zoom-reset`,
-//!   `menu-reload` and `menu-quit` events so the UI can drive the same actions
-//!   as the keyboard shortcuts.
+//! - native Whisper / File / Edit / Format / View / Window / Help menus. Menu
+//!   picks are forwarded as `menu-new`, `menu-new-tab`, `menu-open`,
+//!   `menu-save`, `menu-save-as`, `menu-close-tab`, `menu-find`,
+//!   `menu-find-next`, `menu-find-prev`, `menu-heading-1` … `menu-heading-6`,
+//!   `menu-paragraph`, `menu-bold`, `menu-italic`, `menu-strike`, `menu-code`,
+//!   `menu-link`, `menu-zoom-in`, `menu-zoom-out`, `menu-zoom-reset`,
+//!   `menu-focus`, `menu-reload`, `menu-settings`, `menu-github`,
+//!   `menu-markdown-help` and `menu-quit` events so the UI can drive the same
+//!   actions as the keyboard shortcuts. Items with native OS roles (undo,
+//!   cut/paste, minimize, fullscreen, hide, …) are handled by the webview and
+//!   need no forwarding.
 //! - `open_file` / `save_file` / `quit_app` commands. The file commands use
 //!   plain `std::fs` I/O, so they work with any user-picked path (no fs-plugin
 //!   scope needed) and are cheap enough to call from an autosave loop.

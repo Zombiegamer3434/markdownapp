@@ -2,7 +2,7 @@
   import { createEventDispatcher } from 'svelte';
   import { activeIndex, openDocs } from './stores';
 
-  const dispatch = createEventDispatcher<{ activate: number; close: number }>();
+  const dispatch = createEventDispatcher<{ activate: number; close: number; 'new-tab': null }>();
 
   function activate(index: number): void {
     dispatch('activate', index);
@@ -26,50 +26,75 @@
   }
 </script>
 
-<div class="tabs" role="tablist" aria-label="Open documents">
-  {#each $openDocs as doc, index (doc.id)}
-    <div
-      class="tab"
-      class:active={index === $activeIndex}
-      role="tab"
-      tabindex="0"
-      aria-selected={index === $activeIndex}
-      title={doc.path ?? doc.name}
-      on:click={() => activate(index)}
-      on:auxclick={(event) => middleClick(event, index)}
-      on:keydown={(event) => onKey(event, index)}
-    >
-      <span class="tab-name">{doc.name}</span>
-      {#if doc.dirty}
-        <span class="tab-dirty" title="Unsaved changes" aria-label="Unsaved changes"></span>
-      {/if}
-      <button
-        class="tab-close"
-        type="button"
-        title="Close"
-        aria-label={`Close ${doc.name}`}
-        on:click={(event) => closeTab(event, index)}
+<!--
+  The strip is split in two: only `.tabs` scrolls, so the new-tab button stays
+  put when the tab row overflows. The button also sits outside the tablist
+  role, which is what keeps the list semantics valid.
+-->
+<div class="tabs-bar">
+  <div class="tabs" role="tablist" aria-label="Open documents">
+    {#each $openDocs as doc, index (doc.id)}
+      <div
+        class="tab"
+        class:active={index === $activeIndex}
+        role="tab"
+        tabindex="0"
+        aria-selected={index === $activeIndex}
+        title={doc.path ?? doc.name}
+        on:click={() => activate(index)}
+        on:auxclick={(event) => middleClick(event, index)}
+        on:keydown={(event) => onKey(event, index)}
       >
-        ×
-      </button>
-    </div>
-  {/each}
+        <span class="tab-name">{doc.name}</span>
+        {#if doc.dirty}
+          <span class="tab-dirty" title="Unsaved changes" aria-label="Unsaved changes"></span>
+        {/if}
+        <button
+          class="tab-close"
+          type="button"
+          title="Close"
+          aria-label={`Close ${doc.name}`}
+          on:click={(event) => closeTab(event, index)}
+        >
+          ×
+        </button>
+      </div>
+    {/each}
+  </div>
+  <button
+    class="tab-new"
+    type="button"
+    title="New tab (⌘T)"
+    aria-label="New tab"
+    on:click={() => dispatch('new-tab', null)}
+  >
+    +
+  </button>
 </div>
 
 <style>
-  .tabs {
+  .tabs-bar {
     flex: 0 0 auto;
     display: flex;
     align-items: stretch;
-    gap: 2px;
+    gap: 4px;
     min-height: 34px;
-    padding: 0 10px;
-    overflow-x: auto;
-    overflow-y: hidden;
+    padding: 0 6px 0 10px;
     border-bottom: 1px solid var(--border);
     background: var(--bg);
-    scrollbar-width: thin;
     user-select: none;
+  }
+
+  /* Only this row scrolls; the sibling button never leaves the viewport. */
+  .tabs {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: stretch;
+    gap: 2px;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
   }
 
   .tab {
@@ -151,6 +176,39 @@
   }
 
   .tab:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  /* Square-ish target that matches the tab hover/active language. */
+  .tab-new {
+    display: grid;
+    flex: 0 0 auto;
+    align-self: center;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 17px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .tab-new:hover {
+    background: var(--faint);
+    color: var(--fg);
+  }
+
+  .tab-new:active {
+    background: var(--selection);
+    color: var(--fg);
+  }
+
+  .tab-new:focus-visible {
     outline: 1px solid var(--accent);
     outline-offset: -2px;
   }

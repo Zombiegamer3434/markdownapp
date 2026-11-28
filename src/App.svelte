@@ -6,6 +6,12 @@
     defaultContent,
     findNextMatch,
     findPreviousMatch,
+    formatBold,
+    formatCode,
+    formatHeading,
+    formatItalic,
+    formatLink,
+    formatStrike,
     openFind
   } from './lib/editor';
   import {
@@ -15,10 +21,13 @@
     onMenuEvent,
     takePendingFile,
     onOpenPath,
+    openExternalUrl,
     readMarkdownFile,
     installCloseGuard,
     tauriInvoke,
-    isTauri
+    isTauri,
+    confirmDiscard,
+    setConfirmOverride
   } from './files';
   import { convertFileSrc } from '@tauri-apps/api/core';
   import type { EditorView } from '@codemirror/view';
@@ -73,9 +82,36 @@
     /** Text currently inside the single EditorView, not the store copy. */
     editorText(): string;
     state(): { activeIndex: number; docs: Doc[] };
+    /** Stub the destructive-action prompt; there is no native dialog headless. */
+    setConfirm(fn: ((message: string) => boolean) | null): void;
+    /** Run the quit path (flush + prompt) without a native backend. */
+    quit(): Promise<void>;
   }
 
   type TestWindow = Window & { __whisperTabs?: TabsTestApi };
+
+  const GITHUB_URL = 'https://github.com/Zombiegamer3434/markdownapp';
+  const MARKDOWN_REFERENCE_URL = 'https://markdownguide.org/basic-syntax/';
+
+  /** Native-menu actions whose chords CodeMirror already owns. */
+  type MenuOnlyAction =
+    | 'heading-1'
+    | 'heading-2'
+    | 'heading-3'
+    | 'heading-4'
+    | 'heading-5'
+    | 'heading-6'
+    | 'paragraph'
+    | 'bold'
+    | 'italic'
+    | 'strike'
+    | 'code'
+    | 'link'
+    | 'focus'
+    | 'github'
+    | 'markdown-help';
+
+  type MenuAction = ShortcutAction | MenuOnlyAction;
 
   function testWindow(): TestWindow {
     return window as TestWindow;
@@ -328,16 +364,17 @@
   }
 
   /**
-   * Blank document in a new tab. The pristine-Untitled reuse in `openDocument`
-   * is deliberately not used here: asking for a new tab must never replace the
-   * buffer the user already has open.
+   * Blank document in a new tab. The welcome text belongs to the launch tab
+   * only: a requested new tab must start empty so Cmd+S can save it as-is.
+   * The pristine-Untitled reuse in `openDocument` is deliberately not used
+   * here: asking for a new tab must never replace the buffer already open.
    */
   async function newTab(): Promise<void> {
     await enqueueTab(async () => {
       const index = addDoc({
         path: null,
         name: 'Untitled.md',
-        content: defaultContent,
+        content: '',
         dirty: false
       });
       await switchTab(index);
@@ -512,16 +549,21 @@
     if (at < 0) return;
     const doc = get(openDocs)[at];
     if (doc?.dirty) {
-      // A headless/host view without a dialog leaves the tab untouched.
-      if (typeof confirm !== 'function') return;
-      if (!confirm(`"${doc.name}" has unsaved changes. Close without saving?`)) return;
+      // The flush above clears `dirty` for files that wrote successfully, so a
+      // prompt here means work exists that could not be autosaved (an untitled
+      // tab, or a failed write). Native dialog in the app; confirm in dev.
+      const proceed = await confirmDiscard(
+        `"${doc.name}" has unsaved changes. Close without saving?`
+      );
+      if (!proceed) return;
     }
 
     closeDoc(at);
     const remaining = get(openDocs);
 
     if (remaining.length === 0) {
-      const fresh = addDoc({ path: null, name: 'Untitled.md', content: defaultContent });
+      // Same rule as an explicit new tab: the welcome text is launch-only.
+      const fresh = addDoc({ path: null, name: 'Untitled.md', content: '' });
       setActive(fresh);
       loadActive(fresh);
       return;
@@ -547,7 +589,10 @@
       closeTab,
       hasUnsaveable,
       editorText: getText,
-      state: () => ({ activeIndex: get(activeIndex), docs: get(openDocs) })
+      state: () => ({ activeIndex: get(activeIndex), docs: get(openDocs) }),
+      setConfirm: (fn) =>
+        setConfirmOverride(fn ? async (message: string) => fn(message) : null),
+      quit: quitSafely
     };
   }
 
@@ -598,7 +643,7 @@
     zoomHintTimer = setTimeout(() => zoomHint.set(null), 1200);
   }
 
-  const actions: ShortcutHandlers = {
+  const actions: ShortcutHandlers & Record<MenuOnlyAction, () => void> = {
     'new-tab': () => void newTab(),
     open: () => void handleOpen(),
     save: () => void handleSave(),
@@ -628,11 +673,52 @@
     'zoom-reset': () => {
       resetZoom();
       announceZoom();
-    }
+    },
+    // Format menu. The same commands back the CodeMirror keymap.
+    'heading-1': () => {
+      if (view) formatHeading(view, 1);
+    },
+    'heading-2': () => {
+      if (view) formatHeading(view, 2);
+    },
+    'heading-3': () => {
+      if (view) formatHeading(view, 3);
+    },
+    'heading-4': () => {
+      if (view) formatHeading(view, 4);
+    },
+    'heading-5': () => {
+      if (view) formatHeading(view, 5);
+    },
+    'heading-6': () => {
+      if (view) formatHeading(view, 6);
+    },
+    paragraph: () => {
+      if (view) formatHeading(view, 0);
+    },
+    bold: () => {
+      if (view) formatBold(view);
+    },
+    italic: () => {
+      if (view) formatItalic(view);
+    },
+    strike: () => {
+      if (view) formatStrike(view);
+    },
+    code: () => {
+      if (view) formatCode(view);
+    },
+    link: () => {
+      if (view) formatLink(view);
+    },
+    // The titlebar checkbox binds this same store, so both paths stay in sync.
+    focus: () => focusMode.update((on) => !on),
+    github: () => openExternalUrl(GITHUB_URL),
+    'markdown-help': () => openExternalUrl(MARKDOWN_REFERENCE_URL)
   };
 
   /** Native menu ids share the shortcut action ids, so there is one code path. */
-  const menuBindings: ReadonlyArray<readonly [string, ShortcutAction]> = [
+  const menuBindings: ReadonlyArray<readonly [string, MenuAction]> = [
     ['menu-new', 'new-tab'],
     ['menu-new-tab', 'new-tab'],
     ['menu-open', 'open'],
@@ -642,9 +728,24 @@
     ['menu-find', 'find'],
     ['menu-find-next', 'find-next'],
     ['menu-find-prev', 'find-prev'],
+    ['menu-heading-1', 'heading-1'],
+    ['menu-heading-2', 'heading-2'],
+    ['menu-heading-3', 'heading-3'],
+    ['menu-heading-4', 'heading-4'],
+    ['menu-heading-5', 'heading-5'],
+    ['menu-heading-6', 'heading-6'],
+    ['menu-paragraph', 'paragraph'],
+    ['menu-bold', 'bold'],
+    ['menu-italic', 'italic'],
+    ['menu-strike', 'strike'],
+    ['menu-code', 'code'],
+    ['menu-link', 'link'],
     ['menu-zoom-in', 'zoom-in'],
     ['menu-zoom-out', 'zoom-out'],
-    ['menu-zoom-reset', 'zoom-reset']
+    ['menu-zoom-reset', 'zoom-reset'],
+    ['menu-focus', 'focus'],
+    ['menu-github', 'github'],
+    ['menu-markdown-help', 'markdown-help']
   ];
 
   /** Reload is a destructive action: flush first, and refuse to drop unsaved work. */
@@ -652,7 +753,7 @@
     const flushed = await flushAutosave();
     // A failed disk write is as dangerous as an untitled dirty tab.
     const unsaved = !flushed || hasUnsaveable();
-    if (unsaved && typeof confirm === 'function' && !confirm('Reload and lose unsaved changes?')) {
+    if (unsaved && !(await confirmDiscard('Reload and lose unsaved changes?'))) {
       return;
     }
     location.reload();
@@ -673,8 +774,11 @@
       flushed = false;
     }
     const unsaved = !flushed || hasUnsaveable();
-    if (unsaved && !window.confirm('This document has unsaved changes. Quit without saving?')) {
-      return;
+    if (unsaved) {
+      const proceed = await confirmDiscard(
+        'This document has unsaved changes. Quit without saving?'
+      );
+      if (!proceed) return;
     }
     // Browser dev has no app to quit; the flush above is all it needs.
     if (!inTauri) return;
@@ -809,6 +913,7 @@
   <Tabs
     on:activate={(event) => void selectTab(event.detail)}
     on:close={(event) => void closeTab(event.detail)}
+    on:new-tab={() => void newTab()}
   />
 
   <main class="editor-wrap" bind:this={editorWrap}>

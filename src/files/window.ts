@@ -13,6 +13,7 @@
  */
 
 import { isTauri } from './invoke';
+import { confirmDiscard } from './confirm';
 
 export interface CloseGuardOptions {
   /** Dirty document with no path: cannot be autosaved, needs a prompt. */
@@ -54,8 +55,10 @@ export async function installCloseGuard(
           return;
         }
 
-        // `window.confirm` is synchronous, which is what the close event needs.
-        if (!window.confirm(flushed ? UNSAVED : FLUSH_FAILED)) {
+        // The native dialog is asynchronous, which Tauri's close handler
+        // supports: the window closes only after this handler resolves without
+        // preventDefault.
+        if (!(await confirmDiscard(flushed ? UNSAVED : FLUSH_FAILED))) {
           event.preventDefault();
           return;
         }

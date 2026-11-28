@@ -61,8 +61,11 @@ cross-cutting change is needed, edit only the single import/usage line and say s
 - Tauri commands: `open_file`, `save_file`, `take_pending_file`.
 - Events: `menu-new`, `menu-new-tab`, `menu-open`, `menu-save`, `menu-save-as`,
   `menu-close-tab`, `menu-find`, `menu-find-next`, `menu-find-prev`,
-  `menu-zoom-in`, `menu-zoom-out`, `menu-zoom-reset`, `menu-reload`,
-  `menu-settings`, `menu-quit`, `quit-requested`, `open-path`.
+  `menu-heading-1` … `menu-heading-6`, `menu-paragraph`, `menu-bold`,
+  `menu-italic`, `menu-strike`, `menu-code`, `menu-link`, `menu-zoom-in`,
+  `menu-zoom-out`, `menu-zoom-reset`, `menu-focus`, `menu-reload`,
+  `menu-settings`, `menu-github`, `menu-markdown-help`, `menu-quit`,
+  `quit-requested`, `open-path`.
 - Store names in `src/app/stores.ts` are the public API for the shell.
 
 ## CodeMirror rules learned the hard way

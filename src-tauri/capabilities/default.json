@@ -24,6 +24,7 @@
     },
     "dialog:allow-open",
     "dialog:allow-save",
+    "dialog:allow-confirm",
     "opener:default",
     {
       "identifier": "opener:allow-open-url",

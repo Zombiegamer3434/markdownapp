@@ -1,8 +1,8 @@
-import { type Line } from '@codemirror/state';
 import { Decoration } from '@codemirror/view';
 import {
   claimSpan,
   overlapsClaimed,
+  type InlineSource,
   type LineContext,
   type PendingDeco
 } from '../context';
@@ -15,7 +15,7 @@ import {
  */
 const ESCAPE_RE = /\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g;
 
-export function buildEscapes(line: Line, ctx: LineContext): PendingDeco[] {
+export function buildEscapes(line: InlineSource, ctx: LineContext): PendingDeco[] {
   const out: PendingDeco[] = [];
 
   for (const m of line.text.matchAll(ESCAPE_RE)) {

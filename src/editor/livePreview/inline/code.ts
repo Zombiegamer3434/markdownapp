@@ -1,10 +1,10 @@
-import { type Line } from '@codemirror/state';
 import { Decoration } from '@codemirror/view';
 import {
   INLINE_CODE_RE,
   claimSpan,
   matchStart,
   overlapsClaimed,
+  type InlineSource,
   type LineContext,
   type PendingDeco
 } from '../context';
@@ -17,7 +17,7 @@ function isEscapedAt(text: string, index: number): boolean {
 }
 
 /** Inline code: `` `code` `` hides the backticks and tints the inner text. */
-export function buildCode(line: Line, ctx: LineContext): PendingDeco[] {
+export function buildCode(line: InlineSource, ctx: LineContext): PendingDeco[] {
   const out: PendingDeco[] = [];
   const text = line.text;
 
