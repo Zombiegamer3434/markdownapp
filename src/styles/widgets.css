@@ -47,32 +47,79 @@
 
 /* ---- List gutters ---- */
 
+/* Bullets and checkboxes occupy the same 1em column, sized with the body text
+   so markers read at the same scale as prose. */
 .cm-line.ty-list,
 .cm-line.ty-task {
   position: relative;
   padding-left: calc(var(--ty-indent, 0) * 0.5em + 1.5em) !important;
 }
 
-.cm-line.ty-list::before,
-.cm-line.ty-task::before {
+/* One glyph, one em: the bullet is centred inside the first line box so it
+   sits on the same optical centre as the text beside it. */
+.cm-line.ty-list::before {
+  content: '•';
   position: absolute;
   top: 0;
   left: calc(var(--ty-indent, 0) * 0.5em);
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 1em;
+  height: calc(var(--editor-line-height, 1.75) * 1em);
   font-family: var(--sans);
-  font-size: 0.95em;
-  line-height: 1.85;
-  text-align: center;
+  font-size: 1em;
   color: var(--muted);
   pointer-events: none;
 }
 
-.cm-line.ty-list::before {
-  content: '•';
+/* Task box: a drawn 1em square rather than a glyph, so the fill and the tick
+   can transition independently. Both pseudo-elements are absolute, so flipping
+   the checked class never reflows the line. */
+.cm-line.ty-task::before,
+.cm-line.ty-task::after {
+  position: absolute;
+  left: calc(var(--ty-indent, 0) * 0.5em);
+  pointer-events: none;
 }
 
 .cm-line.ty-task::before {
-  content: '☐';
+  content: '';
+  /* Centre a 1em box in the first line box, even when the item wraps. */
+  top: calc((var(--editor-line-height, 1.75) * 1em - 1em) / 2);
+  width: 1em;
+  height: 1em;
+  box-sizing: border-box;
+  border: 1.5px solid var(--muted);
+  border-radius: 4px;
+  background: transparent;
+  /* A visible hand sells the target; events still target the line, which is
+     what taskToggle.ts hit-tests. */
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+/* The tick is two borders rotated 45deg: an L whose corner becomes the check's
+   vertex. It starts shrunken and invisible, then grows after the fill has
+   landed so the click reads as "fill, then check". */
+.cm-line.ty-task::after {
+  content: '';
+  top: calc((var(--editor-line-height, 1.75) * 1em - 0.5em) / 2);
+  left: calc(var(--ty-indent, 0) * 0.5em + 0.36em);
+  width: 0.28em;
+  height: 0.5em;
+  border-right: 1.5px solid var(--bg);
+  border-bottom: 1.5px solid var(--bg);
+  transform: scale(0.4) rotate(45deg);
+  /* Keep the rotation centred on the box rather than the element's corner. */
+  transform-origin: center;
+  opacity: 0;
+  transition:
+    transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1) 40ms,
+    opacity 180ms cubic-bezier(0.2, 0.8, 0.2, 1) 40ms;
 }
 
 .cm-line.ty-task-done {
@@ -80,15 +127,21 @@
 }
 
 .cm-line.ty-task-done::before {
-  content: '☑';
-  color: var(--accent);
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
-/* The checkbox is a pseudo-element, but a visible hand sells the click target;
-   events still target the line, which is what taskToggle.ts hit-tests. */
-.cm-line.ty-task::before {
-  pointer-events: auto;
-  cursor: pointer;
+.cm-line.ty-task-done::after {
+  transform: scale(1) rotate(45deg);
+  opacity: 1;
+}
+
+/* The final state still applies; only the motion is dropped. */
+@media (prefers-reduced-motion: reduce) {
+  .cm-line.ty-task::before,
+  .cm-line.ty-task::after {
+    transition: none !important;
+  }
 }
 
 /* Ordered markers stay in the source text. A fixed inline-block column makes

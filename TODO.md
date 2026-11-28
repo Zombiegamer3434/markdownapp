@@ -10,6 +10,7 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 - [x] Links render label-only; `Cmd`/`Ctrl`-click opens in the browser
 - [x] Tables: per-column `ch` widths so rows align, `:--:`/`--:`/`---` alignment, collapsed delimiter row, fenced tables ignored
 - [x] Task lists with clickable gutter checkbox and `Cmd+Enter` toggle
+- [x] Checkboxes are rounded `1em` boxes with an animated tick (accent fill + 40ms lead, 180ms ease); bullets and ordered digits match the text size
 - [x] Active line shows raw markdown; everything else previews
 - [x] List continuation on Enter, empty-item exit, Tab/Shift+Tab indentation (`indentWithTab`)
 - [x] Enter on an empty nested item de-nests one level; outermost items exit the list; `- ` inside a fence stays literal
@@ -45,13 +46,11 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 ## In flight (agents working)
 
-- [ ] List glyph sizing: bullets, numbers and checkboxes match the body text size
-- [ ] Rounded checkbox with a smooth tick animation (CSS-drawn tick; the supplied design page turned out to be the app icon, not a tick)
+- [ ] Font picker: body and heading family, chosen from system stacks plus installed families
+- [ ] Settings UI (font, zoom, theme) — `theme` is persisted today but no CSS `[data-theme]` rule reads it
 
 ## Typography and appearance
 
-- [ ] Font picker: body and heading family, chosen from system stacks plus installed families
-- [ ] Settings UI (font, zoom, theme) — `theme` is persisted today but no CSS `[data-theme]` rule reads it
 - [ ] Tune body line-height (now a real 1.75; may read airy at 16px)
 - [ ] Optional monospace code font picker
 
