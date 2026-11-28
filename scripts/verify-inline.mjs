@@ -41,8 +41,8 @@ const content = [
 ].join('\n');
 
 await page.evaluate(async (c) => {
-  if (!window.__bareTabs) throw new Error('__bareTabs test API missing');
-  await window.__bareTabs.openDoc('inline.md', c);
+  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
+  await window.__whisperTabs.openDoc('inline.md', c);
 }, content);
 await page.waitForTimeout(400);
 

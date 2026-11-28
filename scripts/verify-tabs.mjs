@@ -29,7 +29,7 @@ page.on('dialog', async (dialog) => {
 
 await page.goto(URL, { waitUntil: 'networkidle' });
 await page.waitForSelector('.cm-content', { timeout: 15000 });
-await page.waitForFunction(() => window.__bareTabs !== undefined, null, { timeout: 15000 });
+await page.waitForFunction(() => window.__whisperTabs !== undefined, null, { timeout: 15000 });
 
 const countTabs = () => page.locator('.tab').count();
 const tabNames = () => page.locator('.tab .tab-name').allTextContents();
@@ -44,7 +44,7 @@ check('initial document has default content', firstText?.includes('Welcome'), tr
 
 // Add a second document through the test hook the shell exposes in dev.
 await page.evaluate(() =>
-  window.__bareTabs.openDoc('Second.md', '# Second\n\nsecond body text')
+  window.__whisperTabs.openDoc('Second.md', '# Second\n\nsecond body text')
 );
 await page.waitForFunction(() => document.querySelectorAll('.tab').length === 2, null, {
   timeout: 5000

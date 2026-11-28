@@ -2,7 +2,7 @@
 //! was ready.
 
 /// File path handed to us by the OS before the webview was ready
-/// (e.g. double-clicking a `.md` file in Finder while Bare is closed).
+/// (e.g. double-clicking a `.md` file in Finder while Whisper is closed).
 pub struct PendingFile(pub std::sync::Mutex<Option<String>>);
 
 impl PendingFile {

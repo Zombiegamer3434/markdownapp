@@ -55,31 +55,31 @@ jobs:
       - name: Stage stable download name
         run: |
           mkdir -p out
-          cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg out/Bare.dmg
+          cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg out/Whisper.dmg
           ls -lh out
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || steps.ver.outputs.tag }}
-          name: Bare ${{ steps.ver.outputs.version }}
+          name: Whisper ${{ steps.ver.outputs.version }}
           draft: false
           prerelease: false
           body: |
-            **Bare** — a barebones, Typora-like markdown editor with a smooth cursor.
+            **Whisper** — a lightweight, Typora-like markdown editor with a smooth cursor.
             Universal macOS build (Apple Silicon + Intel).
 
             ### Install
-            1. Download `Bare.dmg` and open it.
-            2. Drag **Bare** into **Applications**.
-            3. First launch: right-click **Bare** → **Open** → **Open**.
+            1. Download `Whisper.dmg` and open it.
+            2. Drag **Whisper** into **Applications**.
+            3. First launch: right-click **Whisper** → **Open** → **Open**.
                If macOS still blocks it: **System Settings → Privacy & Security → Open Anyway**,
-               or run `xattr -dr com.apple.quarantine /Applications/Bare.app` once.
+               or run `xattr -dr com.apple.quarantine /Applications/Whisper.app` once.
 
             This build is ad-hoc signed (not notarized with an Apple Developer ID),
             which is why macOS asks once on first launch.
           files: |
-            out/Bare.dmg
+            out/Whisper.dmg
             src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
 
 # --- Optional: replace ad-hoc signing with Developer ID + notarization ---

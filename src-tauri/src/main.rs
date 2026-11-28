@@ -1,4 +1,4 @@
-//! Bare — minimal Tauri 2 backend shell for a markdown app.
+//! Whisper — minimal Tauri 2 backend for a markdown app.
 //!
 //! Responsibilities:
 //! - native File / Edit / View menus. Menu picks are forwarded to the

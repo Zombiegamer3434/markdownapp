@@ -17,7 +17,9 @@ export interface UiSettings {
 type Listener = (settings: UiSettings) => void;
 
 /** Bump the suffix when the shape changes; old keys are then ignored. */
-const STORAGE_KEY = 'bare.ui.settings.v1';
+const STORAGE_KEY = 'whisper.ui.settings.v1';
+/** Key used before the app was renamed to Whisper; read once for continuity. */
+const LEGACY_STORAGE_KEY = 'bare.ui.settings.v1';
 const STORAGE_VERSION = 1;
 
 export const ZOOM_MIN = 0.6;
@@ -41,7 +43,8 @@ function isTheme(value: unknown): value is Theme {
 function load(): UiSettings {
   if (typeof localStorage === 'undefined') return { ...DEFAULT_SETTINGS };
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw =
+      localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_SETTINGS };

@@ -1,6 +1,6 @@
-# Bare — barebones Typora-like markdown app
+# Whisper — a lightweight Typora-like markdown app
 
-**[Download the latest macOS DMG](https://github.com/Zombiegamer3434/markdownapp/releases/latest/download/Bare.dmg)** — universal (Apple Silicon + Intel).
+**[Download the latest macOS DMG](https://github.com/Zombiegamer3434/markdownapp/releases/latest/download/Whisper.dmg)** — universal (Apple Silicon + Intel).
 
 Tauri 2 + Svelte 5 + CodeMirror 6. Lightweight (<15MB target), Typora-style live preview, smooth cursor.
 
@@ -33,15 +33,15 @@ npm run tauri build
 ## Releases (GitHub Actions)
 
 `.github/workflows/release.yml` builds a **universal** DMG on `macos-15-intel` and attaches
-it to a GitHub Release as a stable asset named `Bare.dmg`.
+it to a GitHub Release as a stable asset named `Whisper.dmg`.
 
 - Manual: Actions → **Release** → Run workflow
-- Or push a tag: `git tag v0.1.0 && git push origin v0.1.0`
+- Or push a tag: `git tag v0.3.0 && git push origin v0.3.0`
 
 Stable download URL (always newest release):
 
 ```
-https://github.com/Zombiegamer3434/markdownapp/releases/latest/download/Bare.dmg
+https://github.com/Zombiegamer3434/markdownapp/releases/latest/download/Whisper.dmg
 ```
 
 Builds are ad-hoc signed, so macOS asks once on first launch
@@ -54,11 +54,14 @@ On Linux CI/container `cargo check` needs GTK/WebKit:
 ## What works
 
 - Full-height editor, 720px column, light/dark via `prefers-color-scheme`
-- Typora live preview: headings, bold/italic, inline code, links and blockquotes render; active line shows raw markdown
-- Live blocks: bullet + task lists (`☐`/`☑`), ordered lists with hanging indent, fenced code panels, horizontal rules, inline images
-- Smooth cursor: RAF exponential lerp ~120ms, blink pause 400ms, teleport >3 lines, `prefers-reduced-motion` safe (see README-SMOOTH.md)
-- Open/Save/Save-As via native dialog + `Cmd-O/S/Shift-S`, menu events, dirty dot, 800ms autosave
-- Opens `.md` files from Finder / double-click / "Open With" (cold start handled)
+- Dillinger-style typography: sans body + headings, hairline rule under `h1`/`h2`
+- Typora live preview: headings, bold/italic/strikethrough, inline code, links, blockquotes, tables; active line shows raw markdown
+- Live blocks: bullet + task lists (`☐`/`☑`, click or `Cmd+Enter` to toggle), ordered lists with hanging indent, GFM tables with aligned columns, fenced code panels, horizontal rules, inline images
+- Multi-document tabs with dirty dots (`Cmd+W`, `Cmd+Shift+[` / `]`), 800ms autosave
+- Formatting shortcuts: `Cmd+B/I/E`, `Cmd+Shift+X` (strike), `Cmd+K` (link)
+- Zoom: `Cmd+=` / `Cmd+-` / `Cmd+0`, plus pinch/wheel; persisted between launches
+- Smooth cursor: RAF glide, smooth/hard/off blink, `prefers-reduced-motion` safe
+- Open/Save/Save-As via native dialog, native macOS menus, `.md` file associations
 - Focus mode toggle, word/char count
 
 ## Make it the default Markdown app
@@ -66,12 +69,12 @@ On Linux CI/container `cargo check` needs GTK/WebKit:
 After installing the DMG:
 
 1. Right-click any `.md` file → **Get Info**
-2. **Open With** → **Bare** → **Change All…**
+2. **Open With** → **Whisper** → **Change All…**
 
 Or with `duti`:
 
 ```bash
-duti -s com.markdownapp.bare md all
+duti -s com.markdownapp.whisper md all
 ```
 
 ## Structure

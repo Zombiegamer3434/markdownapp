@@ -58,7 +58,7 @@
     state(): { activeIndex: number; docs: Doc[] };
   }
 
-  type TestWindow = Window & { __bareTabs?: TabsTestApi };
+  type TestWindow = Window & { __whisperTabs?: TabsTestApi };
 
   function testWindow(): TestWindow {
     return window as TestWindow;
@@ -350,7 +350,7 @@
 
   function installTestApi(): void {
     if (!import.meta.env.DEV) return;
-    testWindow().__bareTabs = {
+    testWindow().__whisperTabs = {
       openDoc: async (name, content) => {
         const index = addDoc({ path: null, name, content, dirty: false });
         await selectTab(index);
@@ -444,7 +444,7 @@
         await onOpenPath((path) => void openPath(path))
       ];
 
-      // Cold start via double-click / "Open With Bare": the OS handed us a
+      // Cold start via double-click / "Open With Whisper": the OS handed us a
       // path before the UI existed.
       const pending = await takePendingFile();
       if (pending) await openPath(pending);
@@ -471,7 +471,7 @@
     unlistens.forEach((fn) => fn());
     view?.destroy();
     view = undefined;
-    if (import.meta.env.DEV && testWindow().__bareTabs) delete testWindow().__bareTabs;
+    if (import.meta.env.DEV && testWindow().__whisperTabs) delete testWindow().__whisperTabs;
   });
 </script>
 

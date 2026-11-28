@@ -8,7 +8,7 @@ export async function takePendingFile(): Promise<string | null> {
   return tauriInvoke<string | null>('take_pending_file');
 }
 
-/** Fires when a file is double-clicked / opened with Bare while it is running. */
+/** Fires when a file is double-clicked / opened with Whisper while it is running. */
 export async function onOpenPath(handler: (path: string) => void): Promise<() => void> {
   if (!isTauri()) return () => {};
   const { listen } = await import('@tauri-apps/api/event');

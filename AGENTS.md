@@ -1,6 +1,6 @@
-# AGENTS.md — Bare
+# AGENTS.md — Whisper
 
-A barebones, Typora-like markdown editor. Tauri 2 (Rust) + Svelte 5 + CodeMirror 6.
+A lightweight, Typora-like markdown editor. Tauri 2 (Rust) + Svelte 5 + CodeMirror 6.
 
 **Read this before touching code.** It exists so multiple agents can work in parallel
 without editing the same files.

@@ -1,7 +1,7 @@
 [package]
-name = "bare"
-version = "0.1.0"
-description = "Bare — a barebones markdown app (Tauri 2 backend shell)"
+name = "whisper"
+version = "0.3.0"
+description = "Whisper — a lightweight markdown editor (Tauri 2 backend)"
 authors = ["markdownapp"]
 edition = "2021"
 

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Bare",
-  "version": "0.2.1",
-  "identifier": "com.markdownapp.bare",
+  "productName": "Whisper",
+  "version": "0.3.0",
+  "identifier": "com.markdownapp.whisper",
   "build": {
     "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Bare",
+        "title": "Whisper",
         "width": 900,
         "height": 700,
         "resizable": true,
@@ -43,7 +43,7 @@
       "icons/icon.ico"
     ],
     "category": "Productivity",
-    "shortDescription": "Barebones markdown editor",
+    "shortDescription": "A lightweight markdown editor",
     "longDescription": "A lightweight, Typora-like markdown editor with a smooth cursor.",
     "fileAssociations": [
       {

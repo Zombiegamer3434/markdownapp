@@ -31,7 +31,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                         Some("CmdOrCtrl+Shift+S"),
                     )?,
                     &PredefinedMenuItem::separator(app)?,
-                    &PredefinedMenuItem::quit(app, Some("Quit Bare"))?,
+                    &PredefinedMenuItem::quit(app, Some("Quit Whisper"))?,
                 ],
             )?,
             &Submenu::with_items(
