@@ -3,6 +3,43 @@
 Status as of v0.3.0 (shipped) plus the post-tag work in progress.
 Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
+## Already working
+
+**Editor and live preview**
+- [x] Typora-style preview: headings, bold/italic, strikethrough, inline code (single and double backticks), links, quotes (including `>>`), bullet/ordered/task lists, fenced code blocks, horizontal rules, images, GFM tables
+- [x] Links render label-only; `Cmd`/`Ctrl`-click opens in the browser
+- [x] Tables: per-column `ch` widths so rows align, `:--:`/`--:`/`---` alignment, collapsed delimiter row, fenced tables ignored
+- [x] Task lists with clickable gutter checkbox and `Cmd+Enter` toggle
+- [x] Active line shows raw markdown; everything else previews
+- [x] List continuation on Enter, empty-item exit, Tab/Shift+Tab indentation (`indentWithTab`)
+- [x] Markdown formatting shortcuts: `Cmd+B/I/E`, `Cmd+Shift+X` (strike), `Cmd+K` (link), toggle-aware and multi-line safe
+- [x] Emphasis/underscore pairing follows flanking rules (`my_file_name.md`, `2 * 3 * 4` stay literal)
+- [x] Smooth caret: glide animation, `smooth`/`hard`/`off` blink, type-pause, reduced-motion safe
+
+**Find, navigation, appearance**
+- [x] Find/replace panel (`Cmd+F`), find next/previous (`Cmd+G`, `Cmd+Shift+G`), styled to the app tokens
+- [x] Zoom `Cmd+=` / `Cmd+-` / `Cmd+0`, Ctrl-wheel and pinch, persisted, statusbar readout
+- [x] Light/dark via system appearance
+- [x] Serif body with sans headings and hairline rules under `h1`/`h2`
+- [x] Focus mode (dims all but the active line), word/char counts
+
+**Documents and shell**
+- [x] Multi-document tabs with stable ids, dirty dots, middle-click close, `Cmd+W`, `Cmd+Shift+[` / `]`
+- [x] New tab `Cmd+N` / `Cmd+T`
+- [x] Open / Save / Save As via native dialogs, per-tab caret and scroll restore
+- [x] 800ms autosave with flush on tab switch and on quit
+- [x] Save-As collision guard: refuses to write over a path already open in another tab
+- [x] Quit guard: flushes pending writes, prompts for unsaved untitled docs; `Cmd+Q` and Reload are guarded
+- [x] Open/save/autosave failures surface in the statusbar instead of only the console
+- [x] Native macOS menus: File (New, New Tab, Open, Save, Save As, Close Tab, Quit), Edit roles, Find, Zoom, View
+- [x] `.md`/`.markdown`/`.mdown`/`.mkd`/`.mdwn` file associations, double-click and Open With, cold-start file
+- [x] Settings persistence with migration from the pre-rename `bare.ui.settings.v1` key
+
+**Packaging and quality**
+- [x] Universal macOS DMG (Apple Silicon + Intel) built by GitHub Actions, stable `Whisper.dmg` asset
+- [x] Headless regression suite: cursor, blink, format, tabs, tables, inline, fences, links, find, close guard
+- [x] `npm run check`, `npm run build`, `cargo check` clean
+
 ## In flight (agents working)
 
 - [ ] Enter on an empty nested list item de-nests one level; on an outermost item it exits the list
