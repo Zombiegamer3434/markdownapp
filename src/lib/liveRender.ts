@@ -1,5 +1,4 @@
 import {
-  RangeSetBuilder,
   type EditorState,
   type Extension,
   type Text
@@ -49,7 +48,7 @@ class HrWidget extends WidgetType {
   }
 
   toDOM(): HTMLElement {
-    const el = document.createElement('div');
+    const el = document.createElement('span');
     el.className = 'ty-hr';
     return el;
   }
@@ -253,12 +252,13 @@ export function buildLiveDecorations(
 
     if (!text) continue;
 
-    // Thematic break: replace the whole row with a rule widget.
+    // Thematic break: replace the row with an inline rule widget.
+    // (`block: true` is illegal inside a ViewPlugin.)
     if (!isActive && HR_RE.test(text)) {
       pending.push({
         from: base,
         to: line.to,
-        deco: Decoration.replace({ widget: hrWidget, block: true })
+        deco: Decoration.replace({ widget: hrWidget })
       });
       continue;
     }
@@ -429,13 +429,13 @@ export function buildLiveDecorations(
     }
   }
 
-  // RangeSetBuilder requires additions sorted by `from` (then `to`/side).
-  // Line decorations are zero-length at their line start, so they naturally
-  // come before inline content at the same position.
-  pending.sort((a, b) => a.from - b.from || a.to - b.to);
-  const builder = new RangeSetBuilder<Decoration>();
-  for (const p of pending) builder.add(p.from, p.to, p.deco);
-  return builder.finish();
+  // Let RangeSet sort by (from, startSide). RangeSetBuilder demands a stricter
+  // order than plain (from, to), which breaks once a mark and a replace share
+  // a start position.
+  return Decoration.set(
+    pending.map((p) => p.deco.range(p.from, p.to)),
+    true
+  );
 }
 
 /** Typora-style live preview; all decorations are skipped on active lines. */

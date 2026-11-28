@@ -123,6 +123,8 @@ export function smoothCursor(options: SmoothCursorOptions = {}): Extension {
     private readonly scrollerPositionTouched: boolean;
     private live: LiveCursor[] = [];
     private rafId = 0;
+    private destroyed = false;
+    private syncForceSnap = false;
     private lastFrame = 0;
     private blinkTimer: ReturnType<typeof setTimeout> | undefined;
     private readonly motionQuery: MediaQueryList | null;
@@ -163,16 +165,43 @@ export function smoothCursor(options: SmoothCursorOptions = {}): Extension {
       this.layer.setAttribute("aria-hidden", "true");
       this.scroller.appendChild(this.layer);
 
-      this.syncTargets(view, true);
+      this.syncTargetsDeferred(view, true);
     }
 
     update(u: ViewUpdate): void {
-      if (u.selectionSet || u.docChanged || u.viewportChanged || u.focusChanged) {
-        this.syncTargets(u.view, false);
+      if (
+        u.selectionSet ||
+        u.docChanged ||
+        u.viewportChanged ||
+        u.focusChanged ||
+        u.geometryChanged
+      ) {
+        this.syncTargetsDeferred(u.view, false);
       }
     }
 
+    /**
+     * `create()` and `update()` run while the view is Updating, where reading
+     * layout (`coordsAtPos`) throws "Reading the editor layout isn't allowed
+     * during an update". `requestMeasure`'s `read` callback runs in the
+     * Measuring state, which is the legal place to measure.
+     */
+    private syncTargetsDeferred(view: EditorView, forceSnap: boolean): void {
+      this.syncForceSnap = this.syncForceSnap || forceSnap;
+      if (this.destroyed) return;
+      view.requestMeasure({
+        key: this,
+        read: (v) => {
+          if (this.destroyed) return;
+          const snap = this.syncForceSnap;
+          this.syncForceSnap = false;
+          this.syncTargets(v, snap);
+        }
+      });
+    }
+
     destroy(): void {
+      this.destroyed = true;
       if (this.rafId) cancelAnimationFrame(this.rafId);
       this.rafId = 0;
       if (this.blinkTimer !== undefined) clearTimeout(this.blinkTimer);
@@ -379,5 +408,12 @@ export function smoothCursor(options: SmoothCursorOptions = {}): Extension {
     }
   }
 
-  return [hideNativeCaret, ViewPlugin.fromClass(SmoothCursorView)];
+  return [
+    hideNativeCaret,
+    // `classList.add()` on view.dom does not survive: CodeMirror rewrites the
+    // editor root's class attribute from a facet on every update. Declaring it
+    // as an editor attribute makes it part of that attribute set instead.
+    EditorView.editorAttributes.of({ class: "cm-smooth-cursor-active" }),
+    ViewPlugin.fromClass(SmoothCursorView)
+  ];
 }

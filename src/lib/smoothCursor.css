@@ -14,22 +14,39 @@
   inset: 0;
   overflow: visible;
   pointer-events: none;
-  z-index: 10;
+  z-index: 200;
 }
 
+/* CodeMirror's drawSelection() cursor layer jumps instantly and would sit on
+ * top of (or beside) the animated caret. Hide it while the plugin is alive. */
+.cm-smooth-cursor-active .cm-cursorLayer {
+  display: none !important;
+}
+
+/* Native-macOS-like insertion point: 2px, square, solid, hard blink.
+ *
+ * `display: block` is REQUIRED: CodeMirror's base theme declares
+ * `.cm-cursor { display: none }` and only re-shows cursors inside
+ * `.cm-cursorLayer`, which our overlay deliberately is not. */
 .cm-smooth-cursor-layer .cm-cursor {
   position: absolute;
   top: 0;
   left: 0;
+
+  display: block;
   width: 2px;
-  min-height: 1em;
-  margin-left: -1px; /* center the 2px caret on the target x position */
-  border-radius: 1px;
-  background-color: var(--smooth-cursor-color, currentColor);
+  height: 0; /* real height is written inline by the rAF loop */
+  min-height: 0;
+  margin-left: -1px;
+
+  border: 0; /* kills drawSelection's 1.2px border-left */
+  border-radius: 0;
+  background-color: var(--smooth-cursor-color, var(--fg, currentColor));
+
   opacity: 1;
   will-change: transform;
   transition: opacity 150ms ease-in-out;
-  animation: cm-blink 1.1s steps(1, end) infinite;
+  animation: cm-blink 1.06s steps(1, end) infinite;
 }
 
 /* Applied by smoothCursor.ts for ~400ms after every move: solid, no blink. */
@@ -38,17 +55,14 @@
   opacity: 1;
 }
 
+/* ~530ms on / ~530ms off, hard cut — macOS cadence. */
 @keyframes cm-blink {
   0%,
-  45% {
-    opacity: 1;
-  }
-  50%,
-  95% {
-    opacity: 0;
-  }
   100% {
     opacity: 1;
+  }
+  50% {
+    opacity: 0;
   }
 }
 
@@ -56,5 +70,6 @@
   .cm-smooth-cursor-layer .cm-cursor {
     animation: none;
     transition: none;
+    opacity: 1; /* static, always visible */
   }
 }
