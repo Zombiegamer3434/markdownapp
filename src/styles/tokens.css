@@ -1,6 +1,7 @@
 /* Barebones Typora-like typography + theming.
-   Light/dark via CSS vars + prefers-color-scheme.
-   Editor pane is max-width 720px centered. */
+   Light/dark via CSS vars + prefers-color-scheme, with an explicit theme
+   override (`data-theme="light" | "dark"` on <html>).
+   Editor pane width is user-configurable (`--editor-measure`, default 720px). */
 
 :root {
   color-scheme: light dark;
@@ -15,11 +16,17 @@
   --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif;
   --serif: 'New York', Georgia, 'Times New Roman', serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* User-selectable families. The inline properties set by
+     src/settings/fonts.ts override these; removing them restores the fallback. */
+  --body-font: var(--serif);
+  --heading-font: var(--sans);
+  --code-font: var(--mono);
   --smooth-cursor-color: var(--fg);
 }
 
+/* System dark: the explicit light theme must win over this, hence :not(). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --bg: #1e1e1e;
     --fg: #e8e8e8;
     --muted: #9a9a9a;
@@ -31,6 +38,34 @@
     /* Plain white caret in dark mode, like the native macOS one. */
     --smooth-cursor-color: #ffffff;
   }
+}
+
+/* Explicit light: restate the palette so a dark OS cannot tint form controls. */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #ffffff;
+  --fg: #1e1e1e;
+  --muted: #8a8a8a;
+  --faint: #e8e8e8;
+  --accent: #3273dc;
+  --selection: rgba(50, 115, 220, 0.18);
+  --code-bg: #f4f4f4;
+  --border: #e5e5e5;
+  --smooth-cursor-color: var(--fg);
+}
+
+/* Explicit dark: same palette as the media query, selected manually. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #1e1e1e;
+  --fg: #e8e8e8;
+  --muted: #9a9a9a;
+  --faint: #2d2d2d;
+  --accent: #6aa1ff;
+  --selection: rgba(106, 161, 255, 0.28);
+  --code-bg: #2a2a2a;
+  --border: #333333;
+  --smooth-cursor-color: #ffffff;
 }
 
 * {

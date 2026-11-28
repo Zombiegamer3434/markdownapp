@@ -139,6 +139,16 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                         Some("CmdOrCtrl+R"),
                     )?,
                     &PredefinedMenuItem::separator(app)?,
+                    // muda parses "," as a character key, so the standard
+                    // Cmd+, accelerator is accepted on every platform.
+                    &MenuItem::with_id(
+                        app,
+                        "settings",
+                        "Settings\u{2026}",
+                        true,
+                        Some("CmdOrCtrl+,"),
+                    )?,
+                    &PredefinedMenuItem::separator(app)?,
                     &PredefinedMenuItem::fullscreen(app, None)?,
                     &PredefinedMenuItem::minimize(app, None)?,
                 ],
@@ -163,6 +173,7 @@ pub fn handle_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
         "zoom-out" => Some("menu-zoom-out"),
         "zoom-reset" => Some("menu-zoom-reset"),
         "reload" => Some("menu-reload"),
+        "settings" => Some("menu-settings"),
         "quit" => Some("menu-quit"),
         _ => None,
     };

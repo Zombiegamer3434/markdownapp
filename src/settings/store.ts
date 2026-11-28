@@ -1,5 +1,5 @@
 /**
- * Persisted UI settings (zoom + theme).
+ * Persisted UI settings (zoom, theme + font families).
  *
  * Deliberately framework-free: the editor bootstrap and plain TS modules may
  * import it too. The API is a tiny observable, compatible with Svelte's store
@@ -9,9 +9,17 @@
 
 export type Theme = 'system' | 'light' | 'dark';
 
+/** A CSS font-family stack, or null for the built-in token stack. */
+export type FontSetting = string | null;
+
 export interface UiSettings {
   zoom: number;
   theme: Theme;
+  /** Width of the text column in CSS pixels (excludes the side gaps). */
+  measure: number;
+  bodyFont: FontSetting;
+  headingFont: FontSetting;
+  codeFont: FontSetting;
 }
 
 type Listener = (settings: UiSettings) => void;
@@ -26,7 +34,19 @@ export const ZOOM_MIN = 0.6;
 export const ZOOM_MAX = 2.4;
 export const ZOOM_STEP = 0.1;
 
-const DEFAULT_SETTINGS: UiSettings = { zoom: 1, theme: 'system' };
+export const MEASURE_MIN = 320;
+export const MEASURE_MAX = 1600;
+export const MEASURE_STEP = 20;
+export const MEASURE_DEFAULT = 720;
+
+const DEFAULT_SETTINGS: UiSettings = {
+  zoom: 1,
+  theme: 'system',
+  measure: MEASURE_DEFAULT,
+  bodyFont: null,
+  headingFont: null,
+  codeFont: null
+};
 
 /** Clamp to the allowed range and snap to the nearest 0.1 step. */
 export function normalizeZoom(value: number): number {
@@ -36,8 +56,24 @@ export function normalizeZoom(value: number): number {
   return Math.round(clamped * 10) / 10;
 }
 
+/**
+ * Clamp to the allowed range and round to whole pixels.
+ *
+ * Deliberately not snapped to MEASURE_STEP: the slider steps by 20, but a
+ * typed value like 837 must survive a reload unchanged.
+ */
+export function normalizeMeasure(value: number): number {
+  if (!Number.isFinite(value)) return MEASURE_DEFAULT;
+  return Math.round(Math.min(MEASURE_MAX, Math.max(MEASURE_MIN, value)));
+}
+
 function isTheme(value: unknown): value is Theme {
   return value === 'system' || value === 'light' || value === 'dark';
+}
+
+/** Treat every non-empty string as a stack; empty/other values mean "default". */
+function readFont(value: unknown): FontSetting {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
 }
 
 function load(): UiSettings {
@@ -53,7 +89,14 @@ function load(): UiSettings {
     const data = parsed as Record<string, unknown>;
     return {
       zoom: typeof data.zoom === 'number' ? normalizeZoom(data.zoom) : DEFAULT_SETTINGS.zoom,
-      theme: isTheme(data.theme) ? data.theme : DEFAULT_SETTINGS.theme
+      theme: isTheme(data.theme) ? data.theme : DEFAULT_SETTINGS.theme,
+      measure:
+        typeof data.measure === 'number'
+          ? normalizeMeasure(data.measure)
+          : DEFAULT_SETTINGS.measure,
+      bodyFont: readFont(data.bodyFont),
+      headingFont: readFont(data.headingFont),
+      codeFont: readFont(data.codeFont)
     };
   } catch {
     // Unreadable/corrupt storage is equivalent to first launch.
@@ -100,6 +143,34 @@ export function setTheme(theme: Theme): void {
   settings = { ...settings, theme };
   persist();
   notify();
+}
+
+export function setMeasure(value: number): void {
+  const measure = normalizeMeasure(value);
+  if (measure === settings.measure) return;
+  settings = { ...settings, measure };
+  persist();
+  notify();
+}
+
+function setFont(field: 'bodyFont' | 'headingFont' | 'codeFont', value: FontSetting): void {
+  const font = readFont(value);
+  if (font === settings[field]) return;
+  settings = { ...settings, [field]: font };
+  persist();
+  notify();
+}
+
+export function setBodyFont(value: FontSetting): void {
+  setFont('bodyFont', value);
+}
+
+export function setHeadingFont(value: FontSetting): void {
+  setFont('headingFont', value);
+}
+
+export function setCodeFont(value: FontSetting): void {
+  setFont('codeFont', value);
 }
 
 /** Subscribe to changes; the listener is invoked immediately with the current value. */

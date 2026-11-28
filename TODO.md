@@ -1,6 +1,6 @@
 # Whisper — feature backlog
 
-Status as of v0.3.0 (shipped) plus the post-tag work in progress.
+Status as of v0.3.1 (shipped) plus the settings/width work in progress.
 Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 ## Already working
@@ -22,7 +22,10 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 **Find, navigation, appearance**
 - [x] Find/replace panel (`Cmd+F`), find next/previous (`Cmd+G`, `Cmd+Shift+G`), styled to the app tokens
 - [x] Zoom `Cmd+=` / `Cmd+-` / `Cmd+0`, Ctrl-wheel and pinch, persisted, statusbar readout
-- [x] Light/dark via system appearance
+- [x] Settings panel (gear, `Cmd+,`, View → Settings) with font, zoom, width and theme controls
+- [x] Body / heading / code font pickers with a curated macOS catalogue, custom family field, persisted
+- [x] System / Light / Dark theme, overriding `prefers-color-scheme` via `data-theme`
+- [x] Adjustable text width in px (default 720, 320–1600): the column is exactly that wide and centred, leftover space split evenly
 - [x] Serif body with sans headings and hairline rules under `h1`/`h2`
 - [x] Focus mode (dims all but the active line), word/char counts
 
@@ -41,18 +44,17 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 **Packaging and quality**
 - [x] Universal macOS DMG (Apple Silicon + Intel) built by GitHub Actions, stable `Whisper.dmg` asset
 - [x] App icon: "B · Upstroke" — warm paper tile with the fading `w` (`src-tauri/icons/whisper-icon.svg`, full platform set generated with `tauri icon`)
-- [x] Headless regression suite: cursor, blink, format, tabs, tables, inline, fences, links, find, close guard
+- [x] Headless regression suite: cursor, blink, format, tabs, tables, inline, fences, links, find, close guard, lists, tasks, settings
 - [x] `npm run check`, `npm run build`, `cargo check` clean
 
 ## In flight (agents working)
 
-- [ ] Font picker: body and heading family, chosen from system stacks plus installed families
-- [ ] Settings UI (font, zoom, theme) — `theme` is persisted today but no CSS `[data-theme]` rule reads it
+- [ ] Outline sidebar with heading jump (`sidebarVisible` store exists, unused)
+- [ ] Per-tab undo history (currently reset on tab switch)
 
 ## Typography and appearance
 
 - [ ] Tune body line-height (now a real 1.75; may read airy at 16px)
-- [ ] Optional monospace code font picker
 
 ## Editing basics
 

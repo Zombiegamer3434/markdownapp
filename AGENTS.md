@@ -62,7 +62,7 @@ cross-cutting change is needed, edit only the single import/usage line and say s
 - Events: `menu-new`, `menu-new-tab`, `menu-open`, `menu-save`, `menu-save-as`,
   `menu-close-tab`, `menu-find`, `menu-find-next`, `menu-find-prev`,
   `menu-zoom-in`, `menu-zoom-out`, `menu-zoom-reset`, `menu-reload`,
-  `menu-quit`, `quit-requested`, `open-path`.
+  `menu-settings`, `menu-quit`, `quit-requested`, `open-path`.
 - Store names in `src/app/stores.ts` are the public API for the shell.
 
 ## CodeMirror rules learned the hard way

@@ -33,6 +33,7 @@
   import Titlebar from './app/Titlebar.svelte';
   import Tabs from './app/Tabs.svelte';
   import Statusbar from './app/Statusbar.svelte';
+  import Settings from './app/Settings.svelte';
   import {
     activeIndex,
     activePath,
@@ -55,6 +56,8 @@
   } from './app/stores';
   import { get as getSettings, subscribe as subscribeSettings, type UiSettings } from './settings/store';
   import { applyZoom, handleZoomWheel, resetZoom, zoomIn, zoomOut } from './settings/zoom';
+  import { applyFonts } from './settings/fonts';
+  import { applyMeasure } from './settings/measure';
   import {
     installShortcuts,
     type ShortcutAction,
@@ -97,6 +100,8 @@
   let statusTimer: ReturnType<typeof setTimeout> | undefined;
   let suppressChange = false;
   let historyResetAttached = false;
+  /** Settings panel visibility; the panel owns its own Escape/close button. */
+  let settingsOpen = false;
   /** Set once the component is torn down so late async work cannot re-arm. */
   let disposed = false;
   /** Serialises tab operations so two rapid switches cannot interleave. */
@@ -546,11 +551,44 @@
     };
   }
 
+  /**
+   * Apply the explicit theme, or hand control back to the OS. `system` must
+   * remove the attribute: tokens.css uses the media query when it is absent.
+   */
+  function applyTheme(theme: UiSettings['theme']): void {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    if (theme === 'system') delete root.dataset.theme;
+    else root.dataset.theme = theme;
+  }
+
   /** Reflect persisted UI settings into the document + shell stores. */
   function applySettings(settings: UiSettings): void {
     applyZoom(settings.zoom);
     zoomLevel.set(settings.zoom);
-    if (typeof document !== 'undefined') document.documentElement.dataset.theme = settings.theme;
+    applyFonts(settings);
+    applyMeasure(settings.measure);
+    applyTheme(settings.theme);
+    // A family change alters line metrics; ask CM to remeasure without
+    // reconfiguring state (the caret and undo history stay untouched).
+    view?.requestMeasure();
+  }
+
+  function openSettings(): void {
+    if (settingsOpen) return;
+    settingsOpen = true;
+  }
+
+  /** Close and put focus back in the editor without moving the selection. */
+  function closeSettings(): void {
+    if (!settingsOpen) return;
+    settingsOpen = false;
+    requestAnimationFrame(() => view?.focus());
+  }
+
+  function toggleSettings(): void {
+    if (settingsOpen) closeSettings();
+    else openSettings();
   }
 
   /** Brief statusbar readout; every zoom path funnels through here. */
@@ -684,6 +722,7 @@
           menuBindings.map(([event, action]) => onMenuEvent(event, () => actions[action]()))
         );
         cleanups.push(await onMenuEvent('menu-reload', () => void reloadSafely()));
+        cleanups.push(await onMenuEvent('menu-settings', openSettings));
         // Cmd+Q and the OS/Dock quit request share the close guard's logic.
         cleanups.push(await onMenuEvent('menu-quit', () => void quitSafely()));
         cleanups.push(await onMenuEvent('quit-requested', () => void quitSafely()));
@@ -720,6 +759,17 @@
 
     const uninstallShortcuts = installShortcuts(actions);
 
+    // Mod+, opens/toggles the settings panel. Kept out of the registry because
+    // it must also work while focus is inside the panel's own inputs.
+    const onSettingsKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (event.key !== ',') return;
+      event.preventDefault();
+      toggleSettings();
+    };
+    window.addEventListener('keydown', onSettingsKey, true);
+
     // Ctrl/Meta + wheel and WebKit pinch (wheel with ctrlKey) over the editor.
     const onWheel = (event: WheelEvent): void => {
       if (handleZoomWheel(event)) announceZoom();
@@ -729,6 +779,7 @@
     return () => {
       unsubscribeSettings();
       uninstallShortcuts();
+      window.removeEventListener('keydown', onSettingsKey, true);
       editorEl.removeEventListener('wheel', onWheel);
     };
   });
@@ -748,7 +799,12 @@
 </script>
 
 <div class="app" class:focus-mode={$focusMode}>
-  <Titlebar {inTauri} on:open={() => void handleOpen()} on:save={() => void handleSave()} />
+  <Titlebar
+    {inTauri}
+    on:open={() => void handleOpen()}
+    on:save={() => void handleSave()}
+    on:settings={openSettings}
+  />
 
   <Tabs
     on:activate={(event) => void selectTab(event.detail)}
@@ -763,3 +819,7 @@
 
   <Statusbar />
 </div>
+
+{#if settingsOpen}
+  <Settings on:close={closeSettings} />
+{/if}
