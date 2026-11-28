@@ -1,11 +1,11 @@
 /* ---- CodeMirror base ---- */
 
-/* Dillinger-style reading surface: one sans-serif voice for body and headings,
-   with a hairline only under h1/h2 to act as a section rule. */
+/* Serif body for long-form reading, sans headings (Dillinger-style) with a
+   hairline only under h1/h2. */
 .cm-editor {
   background: transparent !important;
   color: var(--fg);
-  font-family: var(--sans);
+  font-family: var(--serif);
   font-size: 16px;
   line-height: 1.75;
   height: 100%;

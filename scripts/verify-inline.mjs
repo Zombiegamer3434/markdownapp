@@ -31,6 +31,8 @@ function check(name, actual, expected) {
 // Load through the tab test API: typing would let markdown's
 // insertNewlineContinueMarkup rewrite the document (it continues `- ` items).
 const content = [
+  '# Sample heading',
+  '',
   'A [label](https://example.com/page) and a [second](https://b.test).',
   '',
   'my_file_name.md and 2 * 3 * 4 and a lone * star',
@@ -93,14 +95,24 @@ check('strikethrough renders with a line', strike?.text, 'struck');
 check('strikethrough has line-through', strike?.decoration, 'line-through');
 
 // Typography is owned by src/styles/editor.css; a CM theme rule must not
-// quietly put the body back to serif.
-const bodyFamily = await page.evaluate(
-  () => getComputedStyle(document.querySelector('.cm-content')).fontFamily
-);
-if (/serif/i.test(bodyFamily) && !/sans-serif/i.test(bodyFamily)) {
-  failures.push(`body font should be sans, got ${bodyFamily}`);
+// quietly override it. Body is serif, headings are sans.
+const typography = await page.evaluate(() => {
+  const body = getComputedStyle(document.querySelector('.cm-content')).fontFamily;
+  const heading = document.querySelector('.ty-heading-1');
+  return {
+    body,
+    heading: heading ? getComputedStyle(heading).fontFamily : null
+  };
+});
+if (!/serif/i.test(typography.body) || /sans-serif/i.test(typography.body)) {
+  failures.push(`body font should be serif, got ${typography.body}`);
 } else {
-  console.log('ok - body text uses the sans stack');
+  console.log('ok - body text uses the serif stack');
+}
+if (!typography.heading || !/sans-serif|-apple-system|system-ui/i.test(typography.heading)) {
+  failures.push(`heading font should be sans, got ${typography.heading}`);
+} else {
+  console.log('ok - headings use the sans stack');
 }
 
 const quotes = lines.filter((l) => l.cls.includes('ty-quote'));
