@@ -73,6 +73,35 @@ if (tableState.pipes < 1) failures.push(`expected .ty-pipe widgets, got ${tableS
 if (tableState.cells < 1) failures.push(`expected .ty-cell marks, got ${tableState.cells}`);
 check('delimiter row collapses to zero height', Math.round(tableState.delimHeight), 0);
 
+// Columns must line up even though the source cells have different widths —
+// the fixed per-column `ch` width is what guarantees this.
+const alignment = await page.evaluate(() => {
+  const rows = [
+    ...document.querySelectorAll('.cm-line.ty-table-header, .cm-line.ty-table-row')
+  ];
+  return rows.map((row) => ({
+    cells: [...row.querySelectorAll('.ty-cell')].map((c) =>
+      Math.round(c.getBoundingClientRect().x)
+    ),
+    pipes: row.querySelectorAll('.ty-pipe').length
+  }));
+});
+const columnCount = alignment[0]?.cells.length ?? 0;
+const alignedColumns = Array.from(
+  { length: columnCount },
+  (_, i) => new Set(alignment.map((r) => r.cells[i])).size === 1
+);
+check(
+  'column x positions align across rows',
+  alignedColumns.every(Boolean),
+  true
+);
+check(
+  'only inner pipes render (no stray edge pipes)',
+  alignment.every((r) => r.pipes === columnCount - 1),
+  true
+);
+
 // The first task is an inactive preview row: its `- [ ]` marker is hidden
 // and the checkbox is the CSS glyph in the gutter. Hit-test that gutter.
 const previewTask = await page.evaluate(() => {

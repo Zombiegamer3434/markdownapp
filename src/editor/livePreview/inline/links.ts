@@ -20,17 +20,14 @@ export function buildLinks(line: Line, ctx: LineContext): PendingDeco[] {
 
     const full = m[0];
     const closeBracket = full.indexOf(']');
-    const openParen = full.indexOf('(', closeBracket);
-    if (closeBracket < 0 || openParen < 0) continue;
+    if (closeBracket < 0) continue;
 
+    // Collapse `[` … `](url)` down to the bare label: hide the opening
+    // bracket and everything from the closing bracket through the paren, so
+    // the URL never leaks into the preview (`linkhttps://…`).
     out.push({ from: start, to: start + 1, deco: Decoration.replace({}) });
     out.push({
       from: start + closeBracket,
-      to: start + openParen + 1,
-      deco: Decoration.replace({})
-    });
-    out.push({
-      from: end - 1,
       to: end,
       deco: Decoration.replace({})
     });

@@ -6,12 +6,17 @@ import { lineDeco, type LineContext, type PendingDeco } from '../context';
  * GFM tables, Typora-style: only the rows the caret is *not* on are styled.
  *
  * This is a styled-source table, not a full grid editor. Every markdown row
- * remains its own `.cm-line`, so columns line up only as well as the source
- * text does (we use a mono font + tabular numerals to help). Delimiters turn
- * into a `│` widget and the delimiter row collapses into a separator.
+ * remains its own `.cm-line`, so column alignment cannot come from the browser
+ * table layout. Instead each cell becomes an inline-block with a computed
+ * `min-width` in `ch`: the rows use a monospace font, so one `ch` is exactly
+ * one glyph and every column agrees on its width. Delimiters turn into a `│`
+ * widget (outer pipes are hidden) and the delimiter row collapses into a
+ * separator.
  */
 
 export type TableRole = 'header' | 'delim' | 'body';
+
+export type CellAlign = 'left' | 'center' | 'right';
 
 /** Per-line table metadata, computed once per rebuild. */
 export interface TableRowInfo {
@@ -20,6 +25,10 @@ export interface TableRowInfo {
   first: boolean;
   /** Last visible row of the table (rounded bottom corners). */
   last: boolean;
+  /** Widest cell of each column, in characters; shared by every row. */
+  widths: number[];
+  /** Per-column alignment from the delimiter row (`:--`, `:-:`, `--:`). */
+  aligns: CellAlign[];
 }
 
 interface RowParts {
@@ -117,10 +126,46 @@ export function collectTables(
 
     const end = next - 1;
     const hasBody = end >= ln + 2;
-    rows.set(ln, { role: 'header', first: true, last: !hasBody });
-    rows.set(ln + 1, { role: 'delim', first: false, last: false });
+
+    // Column widths: the widest *raw* cell (surrounding spaces included)
+    // across header and body. Cells are then given a fixed width, so every row
+    // produces identical column boxes — this is what makes the columns line up
+    // without a real table layout.
+    const widths = header.cells.map(([from, to]) => to - from);
     for (let i = ln + 2; i <= end; i++) {
-      rows.set(i, { role: 'body', first: false, last: i === end });
+      const text = doc.line(i).text;
+      const parts = splitRow(text);
+      if (!parts) continue;
+      parts.cells.forEach(([from, to], col) => {
+        if (col >= widths.length) return;
+        widths[col] = Math.max(widths[col], to - from);
+      });
+    }
+
+    const delimText = doc.line(ln + 1).text;
+    const aligns: CellAlign[] = delim.cells.map(([from, to]) => {
+      const cell = delimText.slice(from, to).trim();
+      if (cell.startsWith(':') && cell.endsWith(':')) return 'center';
+      if (cell.endsWith(':')) return 'right';
+      return 'left';
+    });
+
+    rows.set(ln, { role: 'header', first: true, last: !hasBody, widths, aligns });
+    rows.set(ln + 1, {
+      role: 'delim',
+      first: false,
+      last: false,
+      widths,
+      aligns
+    });
+    for (let i = ln + 2; i <= end; i++) {
+      rows.set(i, {
+        role: 'body',
+        first: false,
+        last: i === end,
+        widths,
+        aligns
+      });
     }
 
     ln = next;
@@ -182,17 +227,40 @@ export function buildTable(
   if (!parts) return out;
 
   // Cell padding lives on inline spans so the gutter stays consistent even
-  // when a cell starts with whitespace.
-  for (const [from, to] of parts.cells) {
-    if (from >= to) continue;
+  // when a cell starts with whitespace. `--cell-w` is the shared column width
+  // in `ch`; the mono row font makes that an exact glyph count.
+  parts.cells.forEach(([from, to], col) => {
+    if (from >= to) return;
+    const width = Math.max(row.widths[col] ?? 0, 1);
+    const align = row.aligns[col] ?? 'left';
     out.push({
       from: line.from + from,
       to: line.from + to,
-      deco: Decoration.mark({ class: 'ty-cell' })
+      deco: Decoration.mark({
+        class: 'ty-cell',
+        attributes: {
+          style: `--cell-w:${width};text-align:${align}`
+        }
+      })
     });
-  }
+  });
+
+  // The outer pipes are structural, not content: the row border already
+  // frames the table, so rendering them produces a stray `│` at both edges.
+  const leading = parts.pipes[0];
+  const trailing = parts.pipes[parts.pipes.length - 1];
+  const hideLeading = line.text.slice(0, leading).trim() === '';
+  const hideTrailing = line.text.slice(trailing + 1).trim() === '';
 
   for (const pipe of parts.pipes) {
+    if ((hideLeading && pipe === leading) || (hideTrailing && pipe === trailing)) {
+      out.push({
+        from: line.from + pipe,
+        to: line.from + pipe + 1,
+        deco: Decoration.replace({})
+      });
+      continue;
+    }
     out.push({
       from: line.from + pipe,
       to: line.from + pipe + 1,

@@ -138,15 +138,25 @@
   overflow: hidden;
 }
 
-/* Inline-block cell span + pipe widget give the 8px horizontal cell padding. */
+/* Inline-block cell span + pipe widget give the cell padding. `--cell-w` is the
+   shared column width in `ch` (set per cell by the table rule); it is a fixed
+   width, not a minimum, so every row's columns land on the same x. `ch` is
+   exact because the row renders in the mono font. The `+ 14px` is the 7px
+   padding on each side (box-sizing accounts for it inside the width). */
 .ty-cell {
   display: inline-block;
-  padding: 0 8px;
+  box-sizing: border-box;
+  width: calc(var(--cell-w, 0) * 1ch + 14px);
+  padding: 0 7px;
+  vertical-align: top;
+  white-space: pre;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ty-pipe {
   display: inline-block;
-  padding: 0 1px;
+  padding: 0;
   color: var(--border);
   font-weight: 400;
 }
