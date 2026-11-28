@@ -11,3 +11,13 @@ export type { Eol } from './eol';
 export { renameMarkdownFile } from './rename';
 export { onMenuEvent } from './menu';
 export { takePendingFile, onOpenPath, readMarkdownFile } from './openWith';
+export {
+  APP_VERSION,
+  HOMEBREW_INSTALL_COMMAND,
+  checkLatestRelease,
+  homebrewStatus,
+  homebrewUpgrade,
+  isNewer,
+  resolveAppVersion
+} from './update';
+export type { HomebrewStatus, ReleaseInfo } from './update';

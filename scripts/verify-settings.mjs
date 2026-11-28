@@ -56,7 +56,36 @@ async function loadFixture() {
 async function openPanel() {
   await page.click('.settings-btn');
   await page.waitForSelector('.settings-panel', { timeout: 5000 });
-  await page.waitForTimeout(120);
+  // Let the 180ms entry settle before the test reads or clicks inside it.
+  await page.waitForTimeout(220);
+}
+
+/**
+ * Sample the panel's opacity/transform every frame while it opens, then let
+ * the test decide whether motion was observed.
+ */
+async function samplePanelOpen() {
+  await page.evaluate(() => {
+    window.__panelMotion = { samples: [], done: false };
+    const start = performance.now();
+    const tick = () => {
+      const panel = document.querySelector('.settings-panel');
+      if (panel) {
+        const cs = getComputedStyle(panel);
+        window.__panelMotion.samples.push({
+          opacity: Number.parseFloat(cs.opacity),
+          transform: cs.transform
+        });
+      }
+      if (performance.now() - start < 700) requestAnimationFrame(tick);
+      else window.__panelMotion.done = true;
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.click('.settings-btn');
+  await page.waitForSelector('.settings-panel', { timeout: 5000 });
+  await page.waitForFunction(() => window.__panelMotion.done, null, { timeout: 5000 });
+  return page.evaluate(() => window.__panelMotion.samples);
 }
 
 async function closePanel() {
@@ -94,7 +123,9 @@ await waitForEditor();
 await loadFixture();
 
 /* ---- 1. Gear opens, focus enters, Escape closes, focus returns ---- */
-await openPanel();
+const openMotion = await samplePanelOpen();
+check('panel fades in', openMotion.some((sample) => sample.opacity < 0.99), true);
+check('panel scales in', openMotion.some((sample) => sample.transform !== 'none'), true);
 const focusInPanel = await page.evaluate(() => {
   const panel = document.querySelector('.settings-panel');
   const active = document.activeElement;
@@ -103,8 +134,27 @@ const focusInPanel = await page.evaluate(() => {
 check('gear button opens the settings panel', true, true);
 check('focus moves into the panel', focusInPanel, true);
 
+await page.evaluate(() => {
+  window.__settingsOutros = { panel: 0, scrim: 0 };
+  document
+    .querySelector('.settings-panel')
+    ?.addEventListener('outrostart', () => (window.__settingsOutros.panel += 1));
+  document
+    .querySelector('.settings-scrim')
+    ?.addEventListener('outrostart', () => (window.__settingsOutros.scrim += 1));
+});
 await closePanel();
 check('Escape closes the panel', true, true);
+check(
+  'panel animates out before it is removed',
+  await page.evaluate(() => window.__settingsOutros.panel),
+  1
+);
+check(
+  'scrim fades out with the panel',
+  await page.evaluate(() => window.__settingsOutros.scrim),
+  1
+);
 const focusBack = await page.evaluate(
   () => !!document.activeElement?.closest?.('.cm-editor')
 );
@@ -272,7 +322,30 @@ await closePanel();
 m = await metrics();
 check('Reset restores the 720px column', Math.abs(m.width - 720) <= 1, true);
 
-/* ---- 9. No errors ---- */
+/* ---- 9. Reduced motion: the panel appears with no animation at all ---- */
+await page.emulateMedia({ reducedMotion: 'reduce' });
+const reducedPanel = await samplePanelOpen();
+check(
+  'reduced motion shows the panel fully opaque from the first frame',
+  reducedPanel.length > 0 && reducedPanel.every((sample) => sample.opacity === 1),
+  true
+);
+const reducedPanelDurations = await page.evaluate(() => {
+  const panel = document.querySelector('.settings-panel');
+  return panel
+    .getAnimations()
+    .map((animation) => animation.effect.getComputedTiming().duration);
+});
+check(
+  'reduced motion leaves no non-zero panel animation',
+  reducedPanelDurations.every((duration) => duration === 0),
+  true
+);
+await page.keyboard.press('Escape');
+await page.waitForSelector('.settings-panel', { state: 'detached', timeout: 5000 });
+await page.emulateMedia({ reducedMotion: 'no-preference' });
+
+/* ---- 10. No errors ---- */
 check('no page or console errors', errors.length, 0);
 
 await page.close();

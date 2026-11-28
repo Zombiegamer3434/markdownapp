@@ -1,5 +1,7 @@
 <script lang="ts">
   import { createEventDispatcher, onMount } from 'svelte';
+  import { cubicInOut } from 'svelte/easing';
+  import { fade, scale } from 'svelte/transition';
   import {
     MEASURE_DEFAULT,
     MEASURE_MAX,
@@ -27,6 +29,14 @@
   // the store contract, so the settings module stays Svelte-free.
   const settingsStore = { subscribe };
   const dispatch = createEventDispatcher<{ close: null }>();
+
+  /** Word-like continuity, short-circuited when the OS asks for less motion. */
+  function motionDuration(ms: number): number {
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return reduced ? 0 : ms;
+  }
 
   let panelEl: HTMLElement;
 
@@ -145,6 +155,8 @@
     class="settings-scrim"
     type="button"
     aria-label="Close settings"
+    in:fade={{ duration: motionDuration(180), easing: cubicInOut }}
+    out:fade={{ duration: motionDuration(140), easing: cubicInOut }}
     on:click={close}
   ></button>
 
@@ -155,6 +167,16 @@
     aria-labelledby="settings-title"
     tabindex="-1"
     bind:this={panelEl}
+    in:scale={{
+      start: 0.96,
+      duration: motionDuration(180),
+      easing: cubicInOut
+    }}
+    out:scale={{
+      start: 0.98,
+      duration: motionDuration(140),
+      easing: cubicInOut
+    }}
   >
     <div class="settings-head">
       <span class="settings-title" id="settings-title">Settings</span>

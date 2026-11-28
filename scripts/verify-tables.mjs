@@ -1,9 +1,84 @@
 // Headless regression check for GFM table styling + task checkbox toggles.
 // Run: npm run dev  (in another shell)  then: node scripts/verify-tables.mjs
 import { chromium } from 'playwright';
+import { inflateSync } from 'node:zlib';
 
 const URL = process.env.APP_URL ?? 'http://localhost:1420';
 const browser = await chromium.launch();
+
+/** Perceptual lightness of an `[r, g, b]` pixel. */
+const luma = (p) => 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
+
+/**
+ * Minimal PNG reader for `page.screenshot()` output (8-bit truecolour, with or
+ * without alpha, non-interlaced). Used by the separator test to prove the rule
+ * is actually painted on every scanline of a wrapped row — a computed style can
+ * show the intent, only pixels show the result.
+ */
+function decodePng(buffer) {
+  let offset = 8;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 0;
+  let colorType = 0;
+  const idat = [];
+  while (offset < buffer.length) {
+    const length = buffer.readUInt32BE(offset);
+    const type = buffer.toString('ascii', offset + 4, offset + 8);
+    const data = buffer.subarray(offset + 8, offset + 8 + length);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      bitDepth = data[8];
+      colorType = data[9];
+      if (data[12] !== 0) throw new Error('interlaced PNG not supported');
+    } else if (type === 'IDAT') {
+      idat.push(data);
+    }
+    offset += 12 + length;
+  }
+  if (bitDepth !== 8) throw new Error(`unsupported PNG bit depth ${bitDepth}`);
+  const channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[colorType];
+  if (!channels) throw new Error(`unsupported PNG colour type ${colorType}`);
+
+  const raw = inflateSync(Buffer.concat(idat));
+  const stride = width * channels;
+  const out = Buffer.alloc(height * stride);
+  const paeth = (a, b, c) => {
+    const p = a + b - c;
+    const pa = Math.abs(p - a);
+    const pb = Math.abs(p - b);
+    const pc = Math.abs(p - c);
+    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+  };
+  let prev = Buffer.alloc(stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)];
+    const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    const row = out.subarray(y * stride, (y + 1) * stride);
+    for (let x = 0; x < stride; x++) {
+      const a = x >= channels ? row[x - channels] : 0;
+      const b = prev[x];
+      const c = x >= channels ? prev[x - channels] : 0;
+      let value = line[x];
+      if (filter === 1) value += a;
+      else if (filter === 2) value += b;
+      else if (filter === 3) value += (a + b) >> 1;
+      else if (filter === 4) value += paeth(a, b, c);
+      row[x] = value & 255;
+    }
+    prev = row;
+  }
+
+  return {
+    width,
+    height,
+    pixel(x, y) {
+      const i = y * stride + x * channels;
+      return [out[i], out[i + Math.min(1, channels - 1)], out[i + Math.min(2, channels - 1)]];
+    }
+  };
+}
 
 const errors = [];
 const failures = [];
@@ -741,6 +816,409 @@ if (!firstBodyCell) {
     true
   );
 }
+
+/* ---- Wrapped rows: continuous separators + whole words -------------------
+ * Reported bug 1: on a wrapped row the `│` glyph only exists on the first
+ * visual line, so the separator after `data`/`engine` stopped there. The glyph
+ * is now transparent chrome — it only holds the column open — and every row
+ * carries one `.ty-table-rules` overlay that paints a 1px, full-height rule per
+ * pipe (`background-size: 1px 100%`, `no-repeat`).
+ *
+ * Reported bug 2: `Option` broke into `Opti` / `on` because the column's word
+ * floor was capped by `min(floor, share)`. Column widths are now "floor first,
+ * then the rest": each column gets its longest word plus a slice of what is
+ * left, so the floors and the pipes always add up to exactly the reading
+ * measure and no word breaks unless the whole row is genuinely too narrow.
+ *
+ * These checks pin both: every word keeps a single rect, no cell is clipped,
+ * every cell is at least its longest word wide, the rules cover the row's full
+ * height (computed style, plus a pixel scan down the separator of a three-line
+ * row), and a three-column table proves several separators at once.
+ */
+async function tableReport() {
+  return page.evaluate(() => {
+    const wordsOf = (cell) => {
+      const out = [];
+      const walk = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+      const range = document.createRange();
+      let node;
+      while ((node = walk.nextNode())) {
+        const text = node.textContent ?? '';
+        const re = /\S+/g;
+        let m;
+        while ((m = re.exec(text))) {
+          range.setStart(node, m.index);
+          range.setEnd(node, m.index + m[0].length);
+          // A word split by a line break produces two client rects.
+          out.push({ word: m[0], boxes: range.getClientRects().length });
+        }
+      }
+      return out;
+    };
+    const widthOf = (cell, word) => {
+      const cs = getComputedStyle(cell);
+      const probe = document.createElement('span');
+      probe.textContent = word;
+      probe.style.cssText =
+        'position:absolute;visibility:hidden;white-space:pre;' +
+        `font-family:${cs.fontFamily};font-size:${cs.fontSize};` +
+        `font-weight:${cs.fontWeight};font-style:${cs.fontStyle};` +
+        `letter-spacing:${cs.letterSpacing}`;
+      document.body.appendChild(probe);
+      const width = probe.getBoundingClientRect().width;
+      probe.remove();
+      return width;
+    };
+
+    const rows = [
+      ...document.querySelectorAll('.cm-line.ty-table-header, .cm-line.ty-table-row')
+    ];
+    return rows.map((row) => {
+      const rect = row.getBoundingClientRect();
+      const overlay = row.querySelector('.ty-table-rules');
+      const oRect = overlay.getBoundingClientRect();
+      const oStyle = getComputedStyle(overlay);
+      const positions = oStyle.backgroundPosition
+        .split(',')
+        .map((part) => parseFloat(part));
+      return {
+        top: rect.top,
+        bottom: rect.bottom,
+        height: rect.height,
+        lineHeight: parseFloat(getComputedStyle(row).lineHeight),
+        cells: [...row.querySelectorAll('.ty-cell')].map((cell) => {
+          const cRect = cell.getBoundingClientRect();
+          const words = wordsOf(cell);
+          const longest = words.reduce(
+            (a, b) => (b.word.length > a.word.length ? b : a),
+            { word: '', boxes: 1 }
+          );
+          return {
+            text: cell.textContent ?? '',
+            x: Math.round(cRect.x),
+            top: cRect.top,
+            width: cRect.width,
+            scrollWidth: cell.scrollWidth,
+            clientWidth: cell.clientWidth,
+            broken: words.filter((w) => w.boxes > 1).map((w) => w.word),
+            longestWord: longest.word,
+            longestWidth: widthOf(cell, longest.word),
+            align: getComputedStyle(cell).textAlign
+          };
+        }),
+        rules: {
+          top: oRect.top - rect.top,
+          bottom: oRect.bottom - rect.bottom,
+          height: oRect.height,
+          left: oRect.left,
+          image: oStyle.backgroundImage,
+          size: oStyle.backgroundSize,
+          repeat: oStyle.backgroundRepeat,
+          positions
+        },
+        pipes: [...row.querySelectorAll('.ty-pipe')].map((pipe) => {
+          const pRect = pipe.getBoundingClientRect();
+          return {
+            center: pRect.left + pRect.width / 2,
+            width: pRect.width,
+            color: getComputedStyle(pipe).color
+          };
+        })
+      };
+    });
+  });
+}
+
+/** True when the row's rules are full-height, horizontal, and on the pipes. */
+function rulesCoverRow(row) {
+  const { rules, pipes } = row;
+  if (rules.size.split(',').some((s) => s.trim().split(/\s+/)[1] !== '100%')) {
+    return false;
+  }
+  if (rules.repeat !== 'no-repeat') return false;
+  if (rules.image === 'none') return false;
+  // One painted layer per pipe, no more and no fewer.
+  if (rules.positions.length !== pipes.length || pipes.length === 0) return false;
+  // Full height: the overlay starts at/above the row's top border box and ends
+  // at/below its bottom border box, so consecutive rows' rules meet.
+  if (rules.top > 0.5 || rules.bottom < -0.5) return false;
+  // Each layer sits inside its own pipe's box (the glyph is 1ch wide).
+  return rules.positions.every(
+    (x, i) => Math.abs(x - (pipes[i].center - rules.left)) <= 2
+  );
+}
+
+const CELL_PADDING = 14; // 7px on each side, inside the border-box width
+
+function reportWrapped(label, rows, expectRows) {
+  check(`${label}: header + body rows measured`, rows.length, expectRows);
+  check(
+    `${label}: every row keeps all its cells`,
+    rows.every((row) => row.cells.length === rows[0].cells.length),
+    true
+  );
+  const columns = rows[0].cells.length;
+  const cells = rows.flatMap((row) => row.cells);
+  const broken = cells.filter((cell) => cell.broken.length > 0);
+  if (broken.length > 0) {
+    failures.push(
+      `${label}: words broken across lines: ${JSON.stringify(
+        broken.map((c) => ({ text: c.text.trim(), words: c.broken }))
+      )}`
+    );
+  } else {
+    console.log(`ok - ${label}: no word is broken across lines`);
+  }
+  check(
+    `${label}: no cell is clipped or ellipsized`,
+    cells.filter((cell) => cell.scrollWidth > cell.clientWidth + 1).length,
+    0
+  );
+  // The column's hard minimum is its longest word over *every* row (the widest
+  // cell may sit in the header), plus the 7px padding on each side.
+  const columnFloors = Array.from({ length: columns }, (_, i) =>
+    Math.max(...rows.map((row) => row.cells[i].longestWidth)) + CELL_PADDING
+  );
+  const narrow = [];
+  rows.forEach((row) =>
+    row.cells.forEach((cell, i) => {
+      if (cell.clientWidth + 1 < columnFloors[i]) {
+        narrow.push({
+          column: i + 1,
+          word: cell.longestWord,
+          need: Math.round(columnFloors[i]),
+          got: Math.round(cell.clientWidth)
+        });
+      }
+    })
+  );
+  if (narrow.length > 0) {
+    failures.push(
+      `${label}: cells narrower than their column's longest word: ${JSON.stringify(narrow)}`
+    );
+  } else {
+    console.log(
+      `ok - ${label}: every cell is at least its column's longest word + padding wide ` +
+        `(${columnFloors.map((f) => Math.round(f)).join('/')}px)`
+    );
+  }
+  check(
+    `${label}: rows never split between cells`,
+    rows.filter(
+      (row) =>
+        Math.max(...row.cells.map((c) => c.top)) -
+          Math.min(...row.cells.map((c) => c.top)) >
+        1
+    ).length,
+    0
+  );
+  check(
+    `${label}: rows are at least one line tall`,
+    rows.every((row) => row.height >= row.lineHeight - 1),
+    true
+  );
+  // Columns must still line up across header and body.
+  check(
+    `${label}: columns align across every row`,
+    Array.from({ length: columns }, (_, i) =>
+      new Set(rows.map((row) => row.cells[i].x)).size
+    ).every((n) => n === 1),
+    true
+  );
+  // The `│` glyphs are transparent chrome; the overlay is the only separator,
+  // so a stray glyph would double the line on the first visual line.
+  check(
+    `${label}: the raw pipe glyph is invisible`,
+    rows.every((row) => row.pipes.every((pipe) => pipe.color === 'rgba(0, 0, 0, 0)')),
+    true
+  );
+  const uncovered = rows.filter((row) => !rulesCoverRow(row));
+  if (uncovered.length > 0) {
+    failures.push(
+      `${label}: separator rules do not cover their row: ${JSON.stringify(
+        uncovered.map((row) => ({
+          height: Math.round(row.height),
+          rules: row.rules,
+          pipes: row.pipes.length
+        }))
+      )}`
+    );
+  } else {
+    console.log(
+      `ok - ${label}: one full-height rule per pipe on every row ` +
+        `(${rows.map((r) => r.rules.positions.length).join('/')} per row)`
+    );
+  }
+}
+
+const wrapFixture = [
+  '## Tables',
+  '',
+  '| Option | Description |',
+  '| ------ | ----------- |',
+  '| data   | path to data files to supply the data that will be passed into templates and more text that wraps. |',
+  '| engine | engine to be used for processing templates with a long description that wraps too. |',
+  '| ext    | extension to be used for destination files; this row is long enough that it keeps wrapping onto a third visual line inside the description column. |',
+  '',
+  'Tail line so the table is in preview state.'
+].join('\n');
+
+await page.setViewportSize({ width: 1100, height: 900 });
+await page.evaluate(async (content) => {
+  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
+  await window.__whisperTabs.openDoc('wrapped-table.md', content);
+}, wrapFixture);
+await page.waitForTimeout(400);
+await page.click('.cm-content');
+// The fixture ends on a paragraph, so Control+End parks the caret off the table.
+await page.keyboard.press('Control+End');
+await page.waitForTimeout(400);
+
+const wrapRows = await tableReport();
+reportWrapped('wrapped fixture', wrapRows, 4);
+
+const wrapCells = wrapRows.flatMap((row) => row.cells);
+check(
+  'wrapped fixture: `Option` renders unchanged in its cell',
+  wrapCells.some((cell) => cell.text.trim() === 'Option'),
+  true
+);
+check(
+  'wrapped fixture: `engine` renders unchanged in its cell',
+  wrapCells.some((cell) => cell.text.trim() === 'engine'),
+  true
+);
+const tallRow = wrapRows.reduce((a, b) => (b.height > a.height ? b : a));
+check(
+  'wrapped fixture: the long row wraps onto three visual lines',
+  tallRow.height > tallRow.lineHeight * 2.5,
+  true
+);
+const wrapFitNow = await wrapFit();
+check(
+  'wrapped fixture: table fits the text column (no horizontal scroll)',
+  wrapFitNow.scrollWidth <= wrapFitNow.clientWidth + 1,
+  true
+);
+console.log(
+  `note - wrapped fixture: column floors ` +
+    `${wrapRows[0].cells
+      .map(
+        (c, i) =>
+          `col${i + 1} "${c.longestWord}" ` +
+          `>=${Math.round(Math.max(...wrapRows.map((r) => r.cells[i].longestWidth)) + CELL_PADDING)}px ` +
+          `got ${Math.round(wrapRows[1].cells[i].clientWidth)}px`
+      )
+      .join(', ')}; row heights ` +
+    `${wrapRows.map((r) => Math.round(r.height)).join(', ')}px ` +
+    `(one line ${Math.round(tallRow.lineHeight)}px); rules ` +
+    `${wrapRows
+      .map((r) => `top ${r.rules.top.toFixed(1)}/bottom ${r.rules.bottom.toFixed(1)} of ${Math.round(r.height)}`)
+      .join('; ')}`
+);
+
+/* Pixel scan: the strongest form of "no gap at line boundaries". Screenshot a
+ * narrow strip around each separator and require a painted pixel on every
+ * scanline, compared with the paper colour five pixels to its left
+ * (theme-independent). */
+async function separatorGaps(row) {
+  let gaps = 0;
+  for (const pipe of row.pipes) {
+    const clipX = Math.round(pipe.center) - 8;
+    const strip = decodePng(
+      await page.screenshot({
+        clip: {
+          x: clipX,
+          y: Math.round(row.top),
+          width: 16,
+          height: Math.max(1, Math.round(row.height))
+        }
+      })
+    );
+    const sepCol = Math.round(pipe.center) - clipX;
+    const paperCol = sepCol - 5;
+    for (let y = 0; y < strip.height; y++) {
+      const paper = luma(strip.pixel(paperCol, y));
+      const painted = [sepCol - 1, sepCol, sepCol + 1].reduce(
+        (best, x) => Math.max(best, Math.abs(luma(strip.pixel(x, y)) - paper)),
+        0
+      );
+      if (painted < 2) gaps++;
+    }
+  }
+  return gaps;
+}
+
+const tallGaps = await separatorGaps(tallRow);
+check(
+  `wrapped fixture: separator paints every scanline of the ${Math.round(
+    tallRow.height
+  )}px row`,
+  tallGaps,
+  0
+);
+console.log(
+  `note - wrapped fixture: pixel scan of ${tallRow.pipes.length} separator(s) ` +
+    `over ${Math.round(tallRow.height)}px: ${tallGaps} gap(s)`
+);
+
+/* Three wrapped columns: every inner pipe gets its own continuous rule. */
+const threeColFixture = [
+  '| Kind | Detail | Note |',
+  '| --- | --- | --- |',
+  '| alpha | a fairly long description that has to wrap across several visual lines inside this middle column, long enough to need a third line too | short |',
+  '| beta | another long description that also has to wrap because the middle column is narrow, with enough words for three lines | tiny |',
+  '',
+  'Tail line so the table is in preview state.'
+].join('\n');
+
+await page.evaluate(async (content) => {
+  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
+  await window.__whisperTabs.openDoc('wrapped-three-col.md', content);
+}, threeColFixture);
+await page.waitForTimeout(400);
+await page.click('.cm-content');
+await page.keyboard.press('Control+End');
+await page.waitForTimeout(400);
+
+const threeRows = await tableReport();
+reportWrapped('three-column fixture', threeRows, 3);
+check(
+  'three-column fixture: two separators per row',
+  threeRows.every((row) => row.rules.positions.length === 2),
+  true
+);
+check(
+  'three-column fixture: alignment is unchanged',
+  threeRows.flatMap((row) => row.cells).every((cell) => cell.align === 'left'),
+  true
+);
+const threeFit = await wrapFit();
+check(
+  'three-column fixture: table fits the text column (no horizontal scroll)',
+  threeFit.scrollWidth <= threeFit.clientWidth + 1,
+  true
+);
+const threeTall = threeRows.reduce((a, b) => (b.height > a.height ? b : a));
+check(
+  'three-column fixture: the long row wraps onto three visual lines',
+  threeTall.height > threeTall.lineHeight * 2.5,
+  true
+);
+const threeGaps = await separatorGaps(threeTall);
+check(
+  `three-column fixture: both separators paint every scanline of the ${Math.round(
+    threeTall.height
+  )}px row`,
+  threeGaps,
+  0
+);
+console.log(
+  `note - three-column fixture: row heights ` +
+    `${threeRows.map((r) => Math.round(r.height)).join(', ')}px; ` +
+    `separator x ${threeRows[1].rules.positions.map((x) => `${x}px`).join(', ')}; ` +
+    `pixel gaps ${threeGaps}`
+);
 
 await page.close();
 

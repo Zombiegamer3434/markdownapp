@@ -33,11 +33,17 @@ export function buildLists(line: Line, ctx: LineContext): PendingDeco[] {
     });
     claimSpan(ctx, line.from, end);
   } else if (ordered) {
-    // The `1.` marker stays visible, and so does its leading indent: ordered
-    // items cannot hide the indent and re-add it via padding without drifting
-    // from the raw caret line (which always shows the source spaces). The
-    // marker column itself is reserved by `listEnter.ts`.
-    out.push(lineDeco('ty-ordered', line.from, ordered[1].length));
+    const indent = ordered[1].length;
+    out.push(lineDeco('ty-ordered', line.from, indent));
+    if (indent > 0) {
+      // Hide only the leading indent; the `1.` marker stays visible.
+      out.push({
+        from: line.from,
+        to: line.from + indent,
+        deco: Decoration.replace({})
+      });
+      claimSpan(ctx, line.from, line.from + indent);
+    }
   }
 
   return out;

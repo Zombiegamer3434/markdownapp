@@ -10,10 +10,6 @@
  * - an outermost empty item loses its marker and becomes a blank line
  * - every other line returns false, leaving normal continuation (task items,
  *   ordered renumbering, blockquote checks) to CodeMirror
- *
- * It also reserves a fixed column for ordered markers. The live-preview rule
- * leaves ordered markers in the source, so without a fixed width a `10.` item
- * pushes its text one digit to the right of a `1.` item.
  */
 import {
   EditorSelection,
@@ -21,20 +17,8 @@ import {
   type EditorState,
   type Extension
 } from '@codemirror/state';
-import {
-  Decoration,
-  EditorView,
-  ViewPlugin,
-  keymap,
-  type Command,
-  type DecorationSet,
-  type ViewUpdate
-} from '@codemirror/view';
-import {
-  FENCE_CLOSE_RE,
-  FENCE_OPEN_RE,
-  ORDERED_RE
-} from '../livePreview/context';
+import { keymap, type Command } from '@codemirror/view';
+import { FENCE_CLOSE_RE, FENCE_OPEN_RE } from '../livePreview/context';
 
 /** `- `, `* `, `+ ` with nothing after the marker. */
 const EMPTY_BULLET_RE = /^([ \t]*)([-*+])([ \t]+)$/;
@@ -203,43 +187,6 @@ const listEnter: Command = ({ state, dispatch }) => {
   return true;
 };
 
-/** Wrap `1.`/`1)` markers so every ordered item's text starts in one column. */
-function buildOrderedMarkerColumns(state: EditorState): DecorationSet {
-  const fences = fencedLines(state);
-  const marks: Array<{ from: number; to: number; deco: Decoration }> = [];
-  for (let ln = 1; ln <= state.doc.lines; ln++) {
-    const line = state.doc.line(ln);
-    const match = ORDERED_RE.exec(line.text);
-    if (!match) continue;
-    if (fences.has(ln)) continue;
-    marks.push({
-      from: line.from + match[1].length,
-      to: line.from + match[0].length,
-      deco: Decoration.mark({ class: 'ty-ordered-marker' })
-    });
-  }
-  return Decoration.set(
-    marks.map((mark) => mark.deco.range(mark.from, mark.to)),
-    true
-  );
-}
-
-const orderedMarkerColumns = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet;
-    constructor(view: EditorView) {
-      this.decorations = buildOrderedMarkerColumns(view.state);
-    }
-    update(update: ViewUpdate): void {
-      if (update.docChanged) {
-        this.decorations = buildOrderedMarkerColumns(update.state);
-      }
-    }
-  },
-  { decorations: (plugin) => plugin.decorations }
+export const listEditing: Extension = Prec.highest(
+  keymap.of([{ key: 'Enter', run: listEnter }])
 );
-
-export const listEditing: Extension = [
-  Prec.highest(keymap.of([{ key: 'Enter', run: listEnter }])),
-  orderedMarkerColumns
-];

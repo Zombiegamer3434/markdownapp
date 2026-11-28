@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { createEventDispatcher, tick } from 'svelte';
+  import { createEventDispatcher, onMount, tick } from 'svelte';
+  import { cubicInOut } from 'svelte/easing';
+  import { flip } from 'svelte/animate';
+  import { fly } from 'svelte/transition';
   import { activeIndex, openDocs, type Doc } from './stores';
 
   const dispatch = createEventDispatcher<{
@@ -8,6 +11,21 @@
     'new-tab': null;
     rename: { index: number; name: string };
   }>();
+
+  /** Word-like continuity, short-circuited when the OS asks for less motion. */
+  function motionDuration(ms: number): number {
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return reduced ? 0 : ms;
+  }
+
+  // The launch tab is already part of the frame, so only tabs added while the
+  // app is running slide in; a boot animation would read as a flicker.
+  let mounted = false;
+  onMount(() => {
+    mounted = true;
+  });
 
   /** Tab being renamed; null while every label is read-only. */
   let renamingId: number | null = null;
@@ -116,6 +134,9 @@
       <div
         class="tab"
         class:active={index === $activeIndex}
+        animate:flip={{ duration: motionDuration(180), easing: cubicInOut }}
+        in:fly={{ x: -10, duration: mounted ? motionDuration(180) : 0, easing: cubicInOut }}
+        out:fly={{ x: -8, duration: motionDuration(160), easing: cubicInOut }}
         role="tab"
         tabindex="0"
         aria-selected={index === $activeIndex}
@@ -206,6 +227,9 @@
     font-size: 12px;
     cursor: default;
     border-radius: 6px 6px 0 0;
+    transition:
+      background-color 140ms cubic-bezier(0.65, 0, 0.35, 1),
+      color 140ms cubic-bezier(0.65, 0, 0.35, 1);
   }
 
   .tab:hover {
@@ -217,8 +241,9 @@
     color: var(--fg);
   }
 
-  /* Accent underline matches the rest of the shell's accent colour. */
-  .tab.active::after {
+  /* Accent underline matches the rest of the shell's accent colour. It is
+     always present so activation can fade it instead of snapping a new box in. */
+  .tab::after {
     content: '';
     position: absolute;
     right: 8px;
@@ -227,6 +252,12 @@
     height: 2px;
     border-radius: 2px 2px 0 0;
     background: var(--accent);
+    opacity: 0;
+    transition: opacity 140ms cubic-bezier(0.65, 0, 0.35, 1);
+  }
+
+  .tab.active::after {
+    opacity: 1;
   }
 
   .tab-name {
@@ -261,6 +292,14 @@
     height: 6px;
     border-radius: 50%;
     background: var(--accent);
+    animation: tab-dirty-in 160ms cubic-bezier(0.65, 0, 0.35, 1) both;
+  }
+
+  @keyframes tab-dirty-in {
+    from {
+      opacity: 0;
+      transform: scale(0.4);
+    }
   }
 
   .tab-close {
@@ -278,6 +317,10 @@
     line-height: 1;
     cursor: pointer;
     opacity: 0;
+    transition:
+      opacity 140ms cubic-bezier(0.65, 0, 0.35, 1),
+      background-color 120ms cubic-bezier(0.65, 0, 0.35, 1),
+      color 120ms cubic-bezier(0.65, 0, 0.35, 1);
   }
 
   .tab:hover .tab-close,
@@ -312,6 +355,9 @@
     font-size: 17px;
     line-height: 1;
     cursor: pointer;
+    transition:
+      background-color 140ms cubic-bezier(0.65, 0, 0.35, 1),
+      color 140ms cubic-bezier(0.65, 0, 0.35, 1);
   }
 
   .tab-new:hover {
@@ -327,5 +373,20 @@
   .tab-new:focus-visible {
     outline: 1px solid var(--accent);
     outline-offset: -2px;
+  }
+
+  /* Every tab motion resolves instantly when the OS asks for reduced motion;
+     the Svelte transitions receive duration 0 from `motionDuration`. */
+  @media (prefers-reduced-motion: reduce) {
+    .tab,
+    .tab::after,
+    .tab-close,
+    .tab-new {
+      transition-duration: 0s;
+    }
+
+    .tab-dirty {
+      animation: none;
+    }
   }
 </style>

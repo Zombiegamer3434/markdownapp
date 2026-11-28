@@ -38,11 +38,19 @@ function px(value) {
   return Number.isFinite(n) ? n : NaN;
 }
 
-/** Every comma-separated time in a computed transition-duration. */
+/** One computed `<time>` (`0.18s` or `180ms`) in milliseconds. */
+function timeMs(value) {
+  const match = /^\s*(-?[\d.]+)(ms|s)?\s*$/.exec(String(value));
+  if (!match) return NaN;
+  const n = Number.parseFloat(match[1]);
+  return match[2] === 's' ? n * 1000 : n;
+}
+
+/** Every comma-separated time in a computed transition-duration/delay. */
 function durations(value) {
   return String(value)
     .split(',')
-    .map((part) => px(part));
+    .map((part) => timeMs(part));
 }
 
 /** Uniform scale of a computed matrix/transform string (rotation preserves it). */
@@ -110,7 +118,6 @@ const measured = await page.evaluate(() => {
   const ordered = lines.find((line) =>
     (line.textContent ?? '').includes('numbered')
   );
-  const marker = ordered?.querySelector('.ty-ordered-marker') ?? null;
 
   const body = document.querySelector('.cm-content');
   const box = unchecked?.getBoundingClientRect() ?? null;
@@ -134,9 +141,11 @@ const measured = await page.evaluate(() => {
     checkedTickTransform: style(checked, '::after', 'transform'),
     boxTransition: style(unchecked, '::before', 'transition-duration'),
     tickTransition: style(unchecked, '::after', 'transition-duration'),
+    boxTiming: style(unchecked, '::before', 'transition-timing-function'),
+    tickTiming: style(unchecked, '::after', 'transition-timing-function'),
+    tickDelay: style(unchecked, '::after', 'transition-delay'),
     bulletFont: style(bullet, '::before', 'font-size'),
     orderedFont: ordered ? getComputedStyle(ordered).fontSize : null,
-    orderedMarkerFont: marker ? getComputedStyle(marker).fontSize : null,
     alphaRect: box
       ? { left: box.left, top: box.top, height: box.height }
       : null,
@@ -185,6 +194,7 @@ check(
 /* ---- 3. Motion, then reduced motion ---- */
 const boxDurations = durations(measured.boxTransition);
 const tickDurations = durations(measured.tickTransition);
+const tickDelays = durations(measured.tickDelay);
 check(
   'box has a transition',
   boxDurations.length > 0 && boxDurations.every((d) => d > 0),
@@ -193,6 +203,33 @@ check(
 check(
   'tick has a transition',
   tickDurations.length > 0 && tickDurations.every((d) => d > 0),
+  true
+);
+// Fill/border ease-out at ~180ms; the tick uses easeInOutCubic at ~230ms and
+// starts after the ~40ms fill lead.
+check(
+  'box transition is ~180ms',
+  boxDurations.length > 0 && boxDurations.every((d) => d >= 170 && d <= 195),
+  true
+);
+check(
+  'tick transition is ~230ms',
+  tickDurations.length > 0 && tickDurations.every((d) => d >= 220 && d <= 240),
+  true
+);
+check(
+  'box timing function is cubic-bezier(0.4, 0, 0.2, 1)',
+  String(measured.boxTiming).replace(/\s+/g, '').includes('cubic-bezier(0.4,0,0.2,1)'),
+  true
+);
+check(
+  'tick timing function is cubic-bezier(0.65, 0, 0.35, 1)',
+  String(measured.tickTiming).replace(/\s+/g, '').includes('cubic-bezier(0.65,0,0.35,1)'),
+  true
+);
+check(
+  'tick follows the ~40ms fill lead',
+  tickDelays.length > 0 && tickDelays.every((d) => d >= 35 && d <= 45),
   true
 );
 
@@ -227,7 +264,7 @@ check(
 );
 check(
   'ordered digits are not smaller than body text',
-  px(measured.orderedMarkerFont ?? measured.orderedFont) >= bodyFont - 0.5,
+  px(measured.orderedFont) >= bodyFont - 0.5,
   true
 );
 

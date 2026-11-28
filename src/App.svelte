@@ -31,7 +31,15 @@
     setConfirmOverride,
     detectEol,
     forDisk,
-    forEditor
+    forEditor,
+    APP_VERSION,
+    checkLatestRelease,
+    homebrewStatus,
+    homebrewUpgrade,
+    isNewer,
+    resolveAppVersion,
+    type HomebrewStatus,
+    type ReleaseInfo
   } from './files';
   import { convertFileSrc } from '@tauri-apps/api/core';
   import type { EditorView } from '@codemirror/view';
@@ -47,6 +55,7 @@
   import Tabs from './app/Tabs.svelte';
   import Statusbar from './app/Statusbar.svelte';
   import Settings from './app/Settings.svelte';
+  import UpdateDialog from './app/UpdateDialog.svelte';
   import {
     activeIndex,
     activePath,
@@ -94,6 +103,23 @@
     setRenameFile(fn: ((oldPath: string, newPath: string) => Promise<void>) | null): void;
     /** Run the quit path (flush + prompt) without a native backend. */
     quit(): Promise<void>;
+    /** Run the menu's check-for-updates flow against the current seams. */
+    checkUpdates(): Promise<void>;
+    /** Stub the release feed; a string is treated as a backend error. */
+    setUpdateResult(result: ReleaseInfo | string): void;
+    /** Stub `homebrew_status`. */
+    setBrewStatus(status: HomebrewStatus): void;
+    /** Stub the detached upgrade (tests must never spawn brew). */
+    setUpgrade(fn: (() => Promise<unknown>) | null): void;
+    /** Pure semver comparison, for direct unit checks in the page. */
+    isNewer(current: string, latest: string): boolean;
+    updateState(): {
+      open: boolean;
+      version: string | null;
+      caskInstalled: boolean;
+      upgrading: boolean;
+      current: string;
+    };
   }
 
   type TestWindow = Window & { __whisperTabs?: TabsTestApi };
@@ -117,7 +143,8 @@
     | 'link'
     | 'focus'
     | 'github'
-    | 'markdown-help';
+    | 'markdown-help'
+    | 'check-updates';
 
   type MenuAction = ShortcutAction | MenuOnlyAction;
 
@@ -146,6 +173,21 @@
   let historyResetAttached = false;
   /** Settings panel visibility; the panel owns its own Escape/close button. */
   let settingsOpen = false;
+  /** Check-for-updates dialog visibility and its fetched state. */
+  let updateOpen = false;
+  let updateRelease: ReleaseInfo | null = null;
+  let updateBrew: HomebrewStatus | null = null;
+  let updateUpgrading = false;
+  let updateError: string | null = null;
+  /** Current build version; refreshed from `getVersion()` once Tauri answers. */
+  let appVersion = APP_VERSION;
+  /**
+   * Backend seams. Tests replace these in DEV so a check never hits the
+   * network and an upgrade never spawns Homebrew.
+   */
+  let checkReleaseImpl: () => Promise<ReleaseInfo> = checkLatestRelease;
+  let brewStatusImpl: () => Promise<HomebrewStatus> = homebrewStatus;
+  let upgradeImpl: () => Promise<unknown> = homebrewUpgrade;
   /**
    * Tabs whose autosave hit an external edit. Further debounce ticks are
    * skipped (the tab stays dirty) until an explicit save succeeds, so we do
@@ -739,7 +781,30 @@
       setRenameFile: (fn) => {
         renameFileImpl = fn ?? renameMarkdownFile;
       },
-      quit: quitSafely
+      quit: quitSafely,
+      checkUpdates,
+      setUpdateResult: (result) => {
+        checkReleaseImpl =
+          typeof result === 'string'
+            ? async () => {
+                throw new Error(result);
+              }
+            : async () => result;
+      },
+      setBrewStatus: (status) => {
+        brewStatusImpl = async () => status;
+      },
+      setUpgrade: (fn) => {
+        upgradeImpl = fn ?? homebrewUpgrade;
+      },
+      isNewer,
+      updateState: () => ({
+        open: updateOpen,
+        version: updateRelease?.version ?? null,
+        caskInstalled: updateBrew?.caskInstalled ?? false,
+        upgrading: updateUpgrading,
+        current: appVersion
+      })
     };
   }
 
@@ -781,6 +846,78 @@
   function toggleSettings(): void {
     if (settingsOpen) closeSettings();
     else openSettings();
+  }
+
+  /**
+   * Fetch the latest release and the Homebrew status, then show the dialog.
+   * Shared by the app menu and the DEV test seam. A Homebrew failure is not
+   * fatal: the dialog can still link to the release page.
+   */
+  async function checkUpdates(): Promise<void> {
+    try {
+      const release = await checkReleaseImpl();
+      let brew: HomebrewStatus | null = null;
+      try {
+        brew = await brewStatusImpl();
+      } catch (e) {
+        console.error('homebrew status failed', e);
+      }
+      updateRelease = release;
+      updateBrew = brew;
+      updateError = null;
+      updateUpgrading = false;
+      updateOpen = true;
+    } catch (e) {
+      notify(`Could not check for updates: ${errorText(e)}`, true);
+    }
+  }
+
+  /** Close and put focus back in the editor; the upgrade owns the app after it starts. */
+  function closeUpdate(): void {
+    if (updateUpgrading) return;
+    updateOpen = false;
+    requestAnimationFrame(() => view?.focus());
+  }
+
+  /**
+   * Upgrade the cask in place. Replacing the bundle is as destructive as a
+   * quit, so unsaved work gets the same flush + confirmation first. The
+   * detached `brew` process relaunches the app after the quit below.
+   */
+  async function applyUpdate(): Promise<void> {
+    if (updateUpgrading) return;
+    updateError = null;
+
+    let flushed = true;
+    try {
+      flushed = await flushAutosave();
+    } catch (e) {
+      console.error('update flush failed', e);
+      flushed = false;
+    }
+    if (!flushed || hasUnsaveable()) {
+      const proceed = await confirmDiscard(
+        'This document has unsaved changes. Update without saving?'
+      );
+      if (!proceed) return;
+    }
+
+    updateUpgrading = true;
+    try {
+      await upgradeImpl();
+    } catch (e) {
+      updateUpgrading = false;
+      updateError = errorText(e);
+      return;
+    }
+    // Browser dev has no app to quit; the DEV seam stops here.
+    if (!inTauri) return;
+    try {
+      await tauriInvoke('quit_app');
+    } catch (e) {
+      console.error('quit after update failed', e);
+      notify('Could not quit the app; quit it manually to finish the update', true);
+    }
   }
 
   /** Brief statusbar readout; every zoom path funnels through here. */
@@ -861,7 +998,8 @@
     // The titlebar checkbox binds this same store, so both paths stay in sync.
     focus: () => focusMode.update((on) => !on),
     github: () => openExternalUrl(GITHUB_URL),
-    'markdown-help': () => openExternalUrl(MARKDOWN_REFERENCE_URL)
+    'markdown-help': () => openExternalUrl(MARKDOWN_REFERENCE_URL),
+    'check-updates': () => void checkUpdates()
   };
 
   /** Native menu ids share the shortcut action ids, so there is one code path. */
@@ -891,6 +1029,7 @@
     ['menu-zoom-out', 'zoom-out'],
     ['menu-zoom-reset', 'zoom-reset'],
     ['menu-focus', 'focus'],
+    ['menu-check-updates', 'check-updates'],
     ['menu-github', 'github'],
     ['menu-markdown-help', 'markdown-help']
   ];
@@ -942,6 +1081,11 @@
     inTauri = isTauri();
     historyResetAttached = false;
     const unsubscribeSettings = subscribeSettings(applySettings);
+
+    // The packaged build reports its version; browser dev keeps the constant.
+    void resolveAppVersion().then((version) => {
+      if (!disposed) appVersion = version;
+    });
 
     if (get(openDocs).length === 0) {
       addDoc({ path: null, name: 'Untitled.md', content: defaultContent, dirty: false });
@@ -1075,4 +1219,16 @@
 
 {#if settingsOpen}
   <Settings on:close={closeSettings} />
+{/if}
+
+{#if updateOpen && updateRelease}
+  <UpdateDialog
+    currentVersion={appVersion}
+    release={updateRelease}
+    brew={updateBrew}
+    upgrading={updateUpgrading}
+    error={updateError}
+    on:close={closeUpdate}
+    on:upgrade={() => void applyUpdate()}
+  />
 {/if}

@@ -36,6 +36,34 @@ const tabNames = () => page.locator('.tab .tab-name').allTextContents();
 const content = () => page.locator('.cm-content').textContent();
 const activeName = () => page.locator('.tab.active .tab-name').textContent();
 
+/**
+ * Sample the trailing tab's computed opacity/transform every frame while `fn`
+ * runs, so an entry animation is observed even if it finishes quickly.
+ */
+async function recordTabEntry(fn) {
+  await page.evaluate(() => {
+    window.__tabMotion = { samples: [], done: false };
+    const start = performance.now();
+    const tick = () => {
+      const tabs = [...document.querySelectorAll('.tab')];
+      const last = tabs[tabs.length - 1];
+      if (last) {
+        const cs = getComputedStyle(last);
+        window.__tabMotion.samples.push({
+          opacity: Number.parseFloat(cs.opacity),
+          transform: cs.transform
+        });
+      }
+      if (performance.now() - start < 800) requestAnimationFrame(tick);
+      else window.__tabMotion.done = true;
+    };
+    requestAnimationFrame(tick);
+  });
+  await fn();
+  await page.waitForFunction(() => window.__tabMotion.done, null, { timeout: 5000 });
+  return page.evaluate(() => window.__tabMotion.samples);
+}
+
 check('starts with one tab', await countTabs(), 1);
 check('initial tab is Untitled.md', await activeName(), 'Untitled.md');
 
@@ -43,8 +71,8 @@ const firstText = await content();
 check('initial document has default content', firstText?.includes('Welcome'), true);
 
 // Add a second document through the test hook the shell exposes in dev.
-await page.evaluate(() =>
-  window.__whisperTabs.openDoc('Second.md', '# Second\n\nsecond body text')
+const secondEntry = await recordTabEntry(() =>
+  page.evaluate(() => window.__whisperTabs.openDoc('Second.md', '# Second\n\nsecond body text'))
 );
 await page.waitForFunction(() => document.querySelectorAll('.tab').length === 2, null, {
   timeout: 5000
@@ -52,6 +80,20 @@ await page.waitForFunction(() => document.querySelectorAll('.tab').length === 2,
 check('second document adds a tab', await countTabs(), 2);
 check('tab labels show both documents', (await tabNames()).join(','), 'Untitled.md,Second.md');
 check('new document becomes active', await activeName(), 'Second.md');
+check('new tab fades in', secondEntry.some((sample) => sample.opacity < 0.99), true);
+check('new tab slides in', secondEntry.some((sample) => sample.transform !== 'none'), true);
+
+const tabDurations = await page.evaluate(() => {
+  const tab = document.querySelector('.tab');
+  return {
+    tab: getComputedStyle(tab).transitionDuration,
+    underline: getComputedStyle(tab, '::after').transitionDuration,
+    close: getComputedStyle(tab.querySelector('.tab-close')).transitionDuration
+  };
+});
+check('tab colour/background transitions instead of snapping', parseFloat(tabDurations.tab) > 0, true);
+check('active underline fades instead of snapping', parseFloat(tabDurations.underline) > 0, true);
+check('close button fades in instead of snapping', parseFloat(tabDurations.close) > 0, true);
 
 await page.waitForFunction(
   () => document.querySelector('.cm-content')?.textContent?.includes('second body text'),
@@ -88,6 +130,12 @@ check('dirty dot appears after typing', await page.locator('.tab.active .tab-dir
 
 // Exercise the Mod+W registry entry without letting the browser close the page.
 await page.evaluate(() => {
+  window.__tabOutros = 0;
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.addEventListener('outrostart', () => (window.__tabOutros += 1));
+  });
+});
+await page.evaluate(() => {
   window.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'w', ctrlKey: true, bubbles: true, cancelable: true })
   );
@@ -96,6 +144,7 @@ await page.waitForFunction(() => document.querySelectorAll('.tab').length === 1,
   timeout: 5000
 });
 check('close shortcut returns to one tab', await countTabs(), 1);
+check('closing tab plays an outro transition', await page.evaluate(() => window.__tabOutros), 1);
 check('remaining tab is the first document', await activeName(), 'Untitled.md');
 check('dirty tab prompted before closing', dialogs.length > 0, true);
 
@@ -244,6 +293,11 @@ await page.evaluate(() => {
   );
 });
 await page.waitForFunction(() => window.__confirmCalls.length === 2, null, { timeout: 5000 });
+await page.waitForFunction(
+  (n) => document.querySelectorAll('.tab').length === n,
+  tabsBeforeDecline - 1,
+  { timeout: 5000 }
+);
 check('accepting the close removes the tab', await countTabs(), tabsBeforeDecline - 1);
 
 // --- Inline rename ------------------------------------------------------
@@ -399,6 +453,64 @@ check(
   await page.evaluate(() => window.__whisperTabs.state().docs.find((d) => d.name === 'renamed.md')?.path),
   '/tmp/whisper/renamed.md'
 );
+
+// --- Reduced motion ------------------------------------------------------
+// Tab motion must vanish entirely when the OS asks for it: no entry
+// animation and no non-zero CSS transition/outro duration.
+await page.emulateMedia({ reducedMotion: 'reduce' });
+const reducedEntry = await recordTabEntry(() =>
+  page.evaluate(() => window.__whisperTabs.openDoc('Reduced.md', 'reduced motion body'))
+);
+await page.waitForFunction(
+  () => [...document.querySelectorAll('.tab .tab-name')].some((n) => n.textContent === 'Reduced.md'),
+  null,
+  { timeout: 5000 }
+);
+check(
+  'reduced motion skips the tab entry animation',
+  reducedEntry.every((sample) => sample.opacity === 1),
+  true
+);
+
+const reducedDurations = await page.evaluate(() => {
+  const tab = [...document.querySelectorAll('.tab')].find((el) =>
+    el.textContent.includes('Reduced.md')
+  );
+  return {
+    tab: getComputedStyle(tab).transitionDuration,
+    underline: getComputedStyle(tab, '::after').transitionDuration,
+    close: getComputedStyle(tab.querySelector('.tab-close')).transitionDuration
+  };
+});
+check('reduced motion zeroes the tab transition', parseFloat(reducedDurations.tab), 0);
+check('reduced motion zeroes the underline transition', parseFloat(reducedDurations.underline), 0);
+check('reduced motion zeroes the close-button transition', parseFloat(reducedDurations.close), 0);
+
+await page.evaluate(() => {
+  const tab = [...document.querySelectorAll('.tab')].find((el) =>
+    el.textContent.includes('Reduced.md')
+  );
+  window.__reducedOutro = false;
+  tab.addEventListener('outrostart', () => (window.__reducedOutro = true));
+});
+const beforeReducedClose = await countTabs();
+await page
+  .locator('.tab')
+  .filter({ has: page.getByText('Reduced.md', { exact: true }) })
+  .locator('.tab-close')
+  .click();
+await page.waitForFunction(
+  (n) => document.querySelectorAll('.tab').length === n,
+  beforeReducedClose - 1,
+  { timeout: 5000 }
+);
+check('reduced motion still closes the tab', await countTabs(), beforeReducedClose - 1);
+check(
+  'closing under reduced motion still runs the outro hook',
+  await page.evaluate(() => window.__reducedOutro),
+  true
+);
+await page.emulateMedia({ reducedMotion: 'no-preference' });
 
 await page.close();
 await browser.close();

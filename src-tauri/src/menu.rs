@@ -27,6 +27,14 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                 true,
                 &[
                     &PredefinedMenuItem::about(app, Some("About Whisper"), None)?,
+                    // Cmd+U is free (the editor and menu bar do not use it).
+                    &MenuItem::with_id(
+                        app,
+                        "check-updates",
+                        "Check for Updates\u{2026}",
+                        true,
+                        Some("CmdOrCtrl+U"),
+                    )?,
                     &PredefinedMenuItem::separator(app)?,
                     &MenuItem::with_id(
                         app,
@@ -355,6 +363,7 @@ pub fn handle_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
         "focus" => Some("menu-focus"),
         "reload" => Some("menu-reload"),
         "settings" => Some("menu-settings"),
+        "check-updates" => Some("menu-check-updates"),
         "github" => Some("menu-github"),
         "markdown-help" => Some("menu-markdown-help"),
         "quit" => Some("menu-quit"),

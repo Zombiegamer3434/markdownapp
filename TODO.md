@@ -1,6 +1,6 @@
 # Whisper — feature backlog
 
-Status as of v0.3.3 (shipped).
+Status as of v0.3.4 (shipped).
 Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 ## Already working
@@ -30,6 +30,10 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 - [x] Adjustable text width in px (default 720, 320–1600): the column is exactly that wide and centred, leftover space split evenly
 - [x] Serif body with sans headings and hairline rules under `h1`/`h2`
 - [x] Focus mode (dims all but the active line), word/char counts
+- [x] Motion: tabs fly in/out with flip, panels scale/fade, all reduced-motion aware
+- [x] Check for Updates (`Cmd+U`) with Homebrew upgrade, install command and release link
+- [x] In-repo Homebrew cask, bumped automatically after each release
+- [x] Mission Control fix: opaque window instead of `transparent: true`
 - [x] Visible new-tab `+` button; new tabs are empty and save with `Cmd+S`
 - [x] Native macOS menu bar: Whisper, File, Edit, Format, View, Window, Help with working actions
 - [x] Native save prompts for unsaved work (close tab, quit, reload, window close)
@@ -55,10 +59,7 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 - [x] `npm run check`, `npm run build`, `cargo check`, `cargo test` clean
 - [x] CI on push/PR; `npm run verify` boots its own preview server and runs all suites
 - [x] Restrictive CSP (prod + dev), unused fs plugin removed, version-consistency check in CI/release
-
-## In flight (agents working)
-
-- [ ] Rename a document by double-clicking its tab (saved files rename on disk)
+- [x] Release workflow: conditional Developer ID signing + notarization/staple for app and DMG, signature verification, accurate install notes
 
 ## Next
 
@@ -68,6 +69,7 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 ## Typography and appearance
 
 - [ ] Tune body line-height (now a real 1.75; may read airy at 16px)
+- [ ] Animate bold/italic emphasis toward Word (marker hide/reveal) without moving the caret or reflowing the line
 
 ## Markdown gaps
 
@@ -105,9 +107,11 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 ## Platform and release
 
+- [ ] Re-check the window in Mission Control on macOS 26 after dropping `transparent` (Linux CI cannot reproduce the snapshot bug)
 - [ ] Windows and Linux builds
 - [ ] Switch the release runner off `macos-15-intel` to an arm64 runner with both targets; GitHub is phasing out Intel macOS runners
 - [ ] Notarized macOS build (removes the right-click-to-open first launch)
+- [ ] Release workflow: after the DMG is published, run `node scripts/bump-cask.mjs --version <version> --dmg out/Whisper.dmg` and commit `Casks/whisper.rb` back to main
 - [ ] Auto-updater
 - [ ] Single-instance guard (second `Open With` should focus the running app)
 - [ ] Restrictive CSP (currently `null`)

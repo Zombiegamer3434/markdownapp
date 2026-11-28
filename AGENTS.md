@@ -24,6 +24,26 @@ explicit file-ownership list, then is verified and committed by the orchestrator
 - The orchestrator may run read-only commands (grep, git status, verify scripts,
   `cargo check`) and make the commit.
 
+## Motion and feel
+
+Whisper should feel animated, not snappy — a Microsoft Word-like continuity. Every
+visual state change gets an eased transition; nothing appears, disappears or resizes
+by snapping.
+
+- UI transitions 140–260ms with a cubic ease-in-out (`cubic-bezier(0.65, 0, 0.35, 1)`
+  or Svelte's `cubicInOut`). Micro-interactions 120–180ms.
+- Prefer `transform`/`opacity`. Animate height/width only when the layout genuinely
+  changes (tabs, panels) and always with easing.
+- Tabs animate on open, close, reorder and activation; closing one must not make the
+  remaining tabs jump.
+- Panels and dialogs (settings, search, prompts) fade in with a slight scale/slide.
+- Formatting chrome (marker hide/reveal, emphasis) should animate toward a Word-like
+  feel later, without ever moving the caret or reflowing the line mid-typing.
+- Every animation is interruptible, never blocks input, and is disabled under
+  `prefers-reduced-motion: reduce`.
+- Tests must assert the reduced-motion path, and must wait for transitions to settle
+  instead of assuming synchronous DOM changes.
+
 ## Verify before you claim done
 
 ```bash
@@ -58,14 +78,16 @@ cross-cutting change is needed, edit only the single import/usage line and say s
 - `livePreview(options)` returns a CM `Extension`; `LiveRenderOptions.resolveImage`.
 - Cursor: `smoothCursor(options)`; CSS classes `.cm-smooth-cursor-layer`,
   `.cm-smooth-cursor-active`, `.cm-blink-paused`.
-- Tauri commands: `open_file`, `save_file`, `rename_file`, `take_pending_file`.
+- Tauri commands: `open_file`, `save_file`, `rename_file`, `quit_app`,
+  `take_pending_file`, `check_latest_release`, `homebrew_status`,
+  `homebrew_upgrade`.
 - Events: `menu-new`, `menu-new-tab`, `menu-open`, `menu-save`, `menu-save-as`,
   `menu-close-tab`, `menu-find`, `menu-find-next`, `menu-find-prev`,
   `menu-heading-1` … `menu-heading-6`, `menu-paragraph`, `menu-bold`,
   `menu-italic`, `menu-strike`, `menu-code`, `menu-link`, `menu-zoom-in`,
   `menu-zoom-out`, `menu-zoom-reset`, `menu-focus`, `menu-reload`,
-  `menu-settings`, `menu-github`, `menu-markdown-help`, `menu-quit`,
-  `quit-requested`, `open-path`.
+  `menu-settings`, `menu-check-updates`, `menu-github`, `menu-markdown-help`,
+  `menu-quit`, `quit-requested`, `open-path`.
 - Store names in `src/app/stores.ts` are the public API for the shell.
 
 ## CodeMirror rules learned the hard way

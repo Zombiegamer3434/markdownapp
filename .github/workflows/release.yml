@@ -9,10 +9,16 @@ on:
 permissions:
   contents: write
 
+env:
+  APP_BUNDLE: src-tauri/target/universal-apple-darwin/release/bundle/macos/Whisper.app
+  DMG_DIR: src-tauri/target/universal-apple-darwin/release/bundle/dmg
+
 jobs:
   macos-dmg:
     name: Build universal macOS DMG
     runs-on: macos-15-intel
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -49,19 +55,254 @@ jobs:
           node scripts/check-version.mjs --tag
           "${{ github.ref_type == 'tag' && github.ref_name || steps.ver.outputs.tag }}"
 
-      # Ad-hoc signing keeps the universal binary launchable on Apple Silicon.
-      # For a warning-free first launch, add an Apple Developer ID certificate
-      # and notarization secrets (see the commented block at the bottom).
-      - name: Build universal DMG
+      # The release must work with no secrets (ad-hoc) and become a real
+      # Developer ID + notarized build as soon as all six secrets exist.
+      # Do not gate this on one secret: a half-configured repo must fall back
+      # to ad-hoc rather than publish an unnotarized "Developer ID" build.
+      - name: Check signing credentials
+        id: signing
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY \
+                      APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name:-}" ]; then
+              missing+=("$name")
+            fi
+          done
+
+          if [ ${#missing[@]} -eq 0 ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "Developer ID + notarization secrets present: building a notarized release."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Notarization secrets missing (${missing[*]}). Building ad-hoc; users must approve the app in System Settings > Privacy & Security > Open Anyway."
+          fi
+
+      # Tauri signs, notarizes (notarytool submit --wait) and staples the .app
+      # when APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID are all set.
+      - name: Build universal DMG (Developer ID, notarized)
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: npm run tauri build -- --target universal-apple-darwin --bundles dmg
+
+      # Ad-hoc signing is not a Gatekeeper bypass. It keeps the bundle valid on
+      # Apple Silicon (unsigned arm64 code does not launch at all) and turns the
+      # unrecoverable "app is damaged" error into the documented Open Anyway flow.
+      - name: Build universal DMG (ad-hoc, no secrets)
+        if: steps.signing.outputs.signed != 'true'
         env:
           APPLE_SIGNING_IDENTITY: '-'
         run: npm run tauri build -- --target universal-apple-darwin --bundles dmg
 
+      # Runs for both paths. Fails the release if the bundle is unsigned, or if
+      # it claims to be a secret-backed build but is only ad-hoc signed.
+      - name: Verify app signature
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          set -euo pipefail
+          APP="$APP_BUNDLE"
+
+          if [ ! -d "$APP" ]; then
+            echo "::error::Expected app bundle not found at $APP"
+            exit 1
+          fi
+
+          if ! codesign -dv --verbose=4 "$APP" > /tmp/codesign.txt 2>&1; then
+            cat /tmp/codesign.txt
+            echo "::error::$APP is not code signed. Run the build with APPLE_SIGNING_IDENTITY=- at minimum."
+            exit 1
+          fi
+          cat /tmp/codesign.txt
+
+          # Validates the seal and every nested item, not just the main binary.
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")
+          if [ "$BUNDLE_ID" != "com.markdownapp.whisper" ]; then
+            echo "::error::Unexpected CFBundleIdentifier '$BUNDLE_ID' (expected com.markdownapp.whisper)."
+            exit 1
+          fi
+
+          if grep -q 'Signature=adhoc' /tmp/codesign.txt; then
+            if [ "$SIGNED" = 'true' ]; then
+              echo "::error::Secrets are configured but the app is only ad-hoc signed."
+              exit 1
+            fi
+            echo "::notice::Ad-hoc signature is valid. macOS 15+ will still require System Settings > Privacy & Security > Open Anyway on first launch."
+            # Document the expected Gatekeeper verdict instead of silently ignoring it.
+            if spctl -a -vvv -t exec "$APP"; then
+              echo "::warning::Gatekeeper accepted an ad-hoc build; expected a rejection on a stock runner."
+            else
+              echo "::notice::spctl rejected the ad-hoc build, as expected for an unnotarized app."
+            fi
+          elif ! grep -q 'Authority=Developer ID Application' /tmp/codesign.txt; then
+            echo "::error::App is signed, but not with a Developer ID Application certificate."
+            exit 1
+          elif [ "$SIGNED" != 'true' ]; then
+            echo "::error::App is Developer ID signed but notarization credentials are missing; refusing to publish a build that Gatekeeper will block."
+            exit 1
+          fi
+
+          if [ "$SIGNED" = 'true' ]; then
+            grep -qE 'flags=0x[0-9a-f]+\([^)]*runtime' /tmp/codesign.txt || {
+              echo "::error::Hardened runtime flag is missing; notarization requires it."
+              exit 1
+            }
+            grep -q '^Timestamp=' /tmp/codesign.txt || {
+              echo "::error::Secure timestamp is missing; notarization requires it (codesign --timestamp)."
+              exit 1
+            }
+
+            spctl -a -vvv -t exec "$APP"
+            xcrun stapler validate "$APP"
+          fi
+
+      # Tauri notarizes and staples only the .app. The DMG is the first thing
+      # Gatekeeper assesses after download and needs its own notarization ticket
+      # and staple. Without this, a notarized app can still be blocked on macOS 15
+      # or when the first launch is offline.
+      #
+      # Tauri signs the DMG with the Developer ID (crates/tauri-bundler/.../dmg/
+      # mod.rs) but never submits it. We do not re-sign here: Tauri deletes its
+      # temporary keychain when the build process exits, so the identity is gone.
+      - name: Notarize and staple the DMG
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+
+          DMGS=("$DMG_DIR"/*.dmg)
+          DMG="${DMGS[0]}"
+          if [ ! -f "$DMG" ]; then
+            echo "::error::No .dmg produced under $DMG_DIR"
+            exit 1
+          fi
+
+          notary_submit() {
+            local file="$1" out status id
+            out=$(xcrun notarytool submit "$file" \
+              --apple-id "$APPLE_ID" \
+              --password "$APPLE_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --wait --timeout 30m --output-format json)
+            printf '%s\n' "$out"
+
+            status=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status", ""))')
+            id=$(printf '%s' "$out" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id", ""))')
+
+            if [ "$status" != 'Accepted' ]; then
+              echo "::error::Notarization of $file was not accepted (status: $status)"
+              if [ -n "$id" ]; then
+                xcrun notarytool log "$id" \
+                  --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
+              fi
+              exit 1
+            fi
+          }
+
+          # The app inside must already carry its own ticket, otherwise an
+          # offline first launch cannot validate it.
+          xcrun stapler validate "$APP_BUNDLE"
+
+          # The container must be Developer ID signed. An unsigned DMG is
+          # reported as "no usable signature" even when the app inside is
+          # notarized.
+          if ! codesign -dv --verbose=4 "$DMG" > /tmp/dmg-codesign.txt 2>&1; then
+            cat /tmp/dmg-codesign.txt
+            echo "::error::The DMG is not signed. Tauri should have signed it with the Developer ID."
+            exit 1
+          fi
+          cat /tmp/dmg-codesign.txt
+          grep -q 'Authority=Developer ID Application' /tmp/dmg-codesign.txt || {
+            echo "::error::The DMG is not signed with a Developer ID Application certificate."
+            exit 1
+          }
+          codesign --verify --verbose=2 "$DMG"
+
+          notary_submit "$DMG"
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          spctl -a -vvv -t open --context context:primary-signature "$DMG"
+
+          # Verify the copy users actually get, not the pre-DMG staging dir.
+          MOUNT=$(mktemp -d)
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT" >/dev/null
+          xcrun stapler validate "$MOUNT/Whisper.app"
+          spctl -a -vvv -t exec "$MOUNT/Whisper.app"
+          hdiutil detach "$MOUNT" -quiet
+
       - name: Stage stable download name
         run: |
+          set -euo pipefail
+          DMGS=("$DMG_DIR"/*.dmg)
+          DMG="${DMGS[0]}"
+          if [ ! -f "$DMG" ]; then
+            echo "::error::No .dmg produced under $DMG_DIR"
+            exit 1
+          fi
+
+          hdiutil verify "$DMG"
+
           mkdir -p out
-          cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg out/Whisper.dmg
+          cp "$DMG" out/Whisper.dmg
           ls -lh out
+
+      # The cask job needs the exact bytes that were published. Uploading the
+      # staged Whisper.dmg is simpler than passing a 64-char digest through
+      # job outputs, and lets the bump script hash the real asset itself.
+      - name: Upload DMG for the cask job
+        uses: actions/upload-artifact@v7
+        with:
+          name: whisper-dmg
+          path: out/Whisper.dmg
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+      - name: Compose release notes
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          set -euo pipefail
+          {
+            echo "**Whisper** — a lightweight, Typora-like markdown editor with a smooth cursor."
+            echo "Universal macOS build (Apple Silicon + Intel)."
+            echo
+            echo "### Install"
+            echo
+            echo "1. Download \`Whisper.dmg\` and open it."
+            echo "2. Drag **Whisper** into **Applications**."
+            if [ "$SIGNED" = 'true' ]; then
+              echo "3. Double-click **Whisper**. macOS asks once whether to open an app downloaded from the internet — click **Open**."
+              echo
+              echo "This build is signed with a Developer ID and notarized by Apple, so no Privacy & Security detour is needed."
+            else
+              echo "3. Double-click **Whisper**. When macOS says it cannot verify the app, click **Done** (not **Move to Trash**)."
+              echo "4. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** next to Whisper. Confirm with **Open** and authenticate when macOS asks."
+              echo
+              echo "> **Right-click → Open does not bypass this on macOS 15 or later.** The only supported override is Settings → Privacy & Security → Open Anyway. The button appears for about an hour after a blocked launch."
+              echo
+              echo "This build is ad-hoc signed (not notarized with an Apple Developer ID), so macOS requires that one-time approval. Terminal users can instead run \`xattr -dr com.apple.quarantine /Applications/Whisper.app\` once after installing."
+            fi
+          } > out/release-notes.md
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
@@ -70,38 +311,83 @@ jobs:
           name: Whisper ${{ steps.ver.outputs.version }}
           draft: false
           prerelease: false
-          body: |
-            **Whisper** — a lightweight, Typora-like markdown editor with a smooth cursor.
-            Universal macOS build (Apple Silicon + Intel).
-
-            ### Install
-            1. Download `Whisper.dmg` and open it.
-            2. Drag **Whisper** into **Applications**.
-            3. First launch: right-click **Whisper** → **Open** → **Open**.
-               If macOS still blocks it: **System Settings → Privacy & Security → Open Anyway**,
-               or run `xattr -dr com.apple.quarantine /Applications/Whisper.app` once.
-
-            This build is ad-hoc signed (not notarized with an Apple Developer ID),
-            which is why macOS asks once on first launch.
+          body_path: out/release-notes.md
           files: |
             out/Whisper.dmg
             src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
 
-# --- Optional: replace ad-hoc signing with Developer ID + notarization ---
-# Requires a paid Apple Developer account. Add these repo secrets:
-#   APPLE_CERTIFICATE            base64 .p12 of "Developer ID Application"
-#   APPLE_CERTIFICATE_PASSWORD   password for the .p12
-#   APPLE_SIGNING_IDENTITY       e.g. "Developer ID Application: Your Name (TEAMID)"
-#   APPLE_ID                     your Apple ID email
-#   APPLE_PASSWORD               app-specific password
-#   APPLE_TEAM_ID                10-char team id
-# Then remove `APPLE_SIGNING_IDENTITY: '-'` above and add the env block below
-# to the "Build universal DMG" step:
+  # Keep the in-repo Homebrew tap pinned to the release that was just published.
+  # This runs only after the DMG job (including the GitHub release upload)
+  # succeeds, and only in the canonical repository.
+  #
+  # The release workflow is tags-only, so this push to main cannot re-trigger a
+  # release. Pushes made with GITHUB_TOKEN also do not start other workflows.
+  bump-cask:
+    name: Bump Homebrew cask
+    needs: macos-dmg
+    if: ${{ !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Checkout main (not the release tag)
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: true
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Download published DMG
+        uses: actions/download-artifact@v8
+        with:
+          name: whisper-dmg
+          path: out
+
+      - name: Bump cask version, url and sha256
+        env:
+          VERSION: ${{ needs.macos-dmg.outputs.version }}
+        run: |
+          set -euo pipefail
+          DMG=$(find out -type f -name 'Whisper.dmg' -print -quit)
+          if [ -z "$DMG" ]; then
+            echo "::error::Downloaded artifact does not contain Whisper.dmg"
+            exit 1
+          fi
+          node scripts/bump-cask.mjs --version "$VERSION" --dmg "$DMG"
+
+      - name: Commit and push only the cask
+        env:
+          VERSION: ${{ needs.macos-dmg.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -- Casks/whisper.rb
+          if git diff --cached --quiet; then
+            echo "Casks/whisper.rb already pins Whisper $VERSION; nothing to commit."
+            exit 0
+          fi
+
+          git diff --cached -- Casks/whisper.rb
+          git commit -m "chore(cask): whisper $VERSION"
+          git push origin HEAD:main
+
+# Secrets (all six are required before the workflow switches from ad-hoc to notarized):
+#   APPLE_CERTIFICATE            base64 .p12 containing "Developer ID Application" + private key
+#   APPLE_CERTIFICATE_PASSWORD   password for that .p12
+#   APPLE_SIGNING_IDENTITY       exact identity, e.g. "Developer ID Application: Your Name (TEAMID)"
+#                                (copy from: security find-identity -v -p codesigning)
+#   APPLE_ID                     Apple ID email address
+#   APPLE_PASSWORD               app-specific password for that Apple ID
+#   APPLE_TEAM_ID                10-character team id
 #
-#        env:
-#          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-#          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-#          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-#          APPLE_ID: ${{ secrets.APPLE_ID }}
-#          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-#          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+# With all six set, Tauri signs/notarizes/staples the .app and this workflow
+# signs, notarizes and staples the .dmg. With any missing, the build stays
+# ad-hoc and the release notes say so. No commented-out code to enable.

@@ -1,7 +1,8 @@
 // Headless regression check for list editing:
 // - Enter on an empty item de-nests one level, then exits the list
 // - normal/task continuation and fenced-code literals are untouched
-// - ordered markers and content columns line up in preview and on the raw caret line
+// - ordered markers stay raw, the source indent is hidden, and content follows
+//   the marker instead of a reserved column
 // Run: npm run dev  (in another shell)  then: node scripts/verify-lists.mjs
 import { chromium } from 'playwright';
 
@@ -119,12 +120,12 @@ check(
   '```\n- \n\n```'
 );
 
-/* ---- 6. Ordered marker/content alignment ---- */
+/* ---- 6. Ordered marker rendering ---- */
 
 /**
- * Measure the first marker character and the first content character on every
- * line. DOM text is used (not the semantic doc) because previewed numbers stay
- * in the source and their x reflects the actual rendered column.
+ * Measure every rendered character's left edge per line. DOM text (not the
+ * semantic doc) is used because the previewed marker is still source text and
+ * its x reflects the actual rendered column.
  */
 function measureLines() {
   return page.evaluate(() => {
@@ -145,20 +146,30 @@ function measureLines() {
       return chars;
     }
 
-    return [...document.querySelectorAll('.cm-line')].map((line) => {
-      const text = line.textContent ?? '';
-      const chars = charRects(line);
-      // `1.` / `10.`, including the whitespace that follows the marker.
-      const match = /^([ \t]*)(\d{1,9}[.)])([ \t]+)/.exec(text);
-      const marker = chars.findIndex((c) => c.ch !== ' ' && c.ch !== '\t');
-      const content = match ? chars[match[0].length] : null;
-      return {
-        text,
-        cls: line.className,
-        markerX: marker >= 0 ? chars[marker].x : null,
-        contentX: content ? content.x : null
-      };
-    });
+    const em = Number.parseFloat(
+      getComputedStyle(document.querySelector('.cm-content')).fontSize
+    );
+
+    return {
+      em,
+      rows: [...document.querySelectorAll('.cm-line')].map((line) => {
+        const text = line.textContent ?? '';
+        const chars = charRects(line);
+        // `1.` / `10.`, including the whitespace that follows the marker.
+        const match = /^([ \t]*)(\d{1,9}[.)])([ \t]+)/.exec(text);
+        const marker = chars.findIndex((c) => c.ch !== ' ' && c.ch !== '\t');
+        const content = match ? chars[match[0].length] : null;
+        return {
+          text,
+          cls: line.className,
+          markerX: marker >= 0 ? chars[marker].x : null,
+          contentX: content ? content.x : null,
+          // Width of the raw marker plus its trailing space, in px.
+          markerWidth:
+            marker >= 0 && content ? content.x - chars[marker].x : null
+        };
+      })
+    };
   });
 }
 
@@ -168,33 +179,95 @@ function spread(values) {
   return Math.max(...valid) - Math.min(...valid);
 }
 
-function checkAligned(name, rows) {
-  check(`${name}: markers align`, spread(rows.map((r) => r.markerX)) <= 1, true);
-  check(`${name}: content aligns`, spread(rows.map((r) => r.contentX)) <= 1, true);
+function isSingleDigit(row) {
+  return /^\d[.)][ \t]/.test(row.text.trim());
 }
 
-// Caret on line 4 (`4. four`) so its raw line sits beside previewed rows and a
+function isMultiDigit(row) {
+  return /^\d{2,}[.)][ \t]/.test(row.text.trim());
+}
+
+// Caret on `9. nine` so its raw line sits beside previewed rows, and a
 // two-digit `10.` marker is present.
-await loadDoc('1. one\n2. two\n3. three\n4. four\n10. ten');
+await loadDoc('1. one\n2. two\n3. three\n9. nine\n10. ten');
 await caretOn(3);
-let rows = await measureLines();
+let measured = await measureLines();
+let rows = measured.rows;
+const em = measured.em;
+const scale = (n) => Number(n.toFixed(2));
 check('top fixture: caret line stays raw', rows[3]?.cls.includes('cm-activeLine'), true);
 check('top fixture: every line is an ordered item', rows.every((r) => r.markerX !== null), true);
-checkAligned('top fixture', rows);
-
-// Nested ordered list; caret on the first nested row, which stays raw.
-await loadDoc('1. one\n   1. nested\n   2. nested two\n2. two');
-await caretOn(1);
-rows = await measureLines();
-check('nested fixture: caret line stays raw', rows[1]?.cls.includes('cm-activeLine'), true);
-
-const topLevel = [rows[0], rows[3]];
-const nestedLevel = [rows[1], rows[2]];
-checkAligned('nested fixture top level', topLevel);
-checkAligned('nested fixture nested level', nestedLevel);
 check(
-  'nested level is indented past the top level',
-  (nestedLevel[1]?.markerX ?? 0) > (topLevel[0]?.markerX ?? 0) + 1,
+  'top fixture: ordered rows keep the raw `1.` marker',
+  rows.filter((r) => !r.cls.includes('cm-activeLine')).every((r) => /^\d{1,9}[.)][ \t]/.test(r.text)),
+  true
+);
+check(
+  'top fixture: raw caret marker aligns with previewed markers',
+  Math.abs(rows[3].markerX - rows[0].markerX) <= 1,
+  true
+);
+const singles = rows.filter(isSingleDigit);
+const double = rows.find(isMultiDigit);
+check('top fixture: single-digit content aligns', spread(singles.map((r) => r.contentX)) <= 1, true);
+check(
+  'top fixture: `10.` marker starts in the same column',
+  double !== undefined && Math.abs(double.markerX - singles[0].markerX) <= 1,
+  true
+);
+// No reserved column: content follows the raw marker text. `-2.1em` of hanging
+// indent would leave ~1.95em between marker and content on a `1.` row.
+check(
+  `top fixture: content follows the raw marker (gap ${scale(singles[0].markerWidth)}px < 1.5em)`,
+  singles.every((r) => r.markerWidth <= em * 1.5),
+  true
+);
+// `10.` is exactly one raw digit wider than `1.`, not a fixed marker column.
+const extra = double ? double.markerWidth - singles[0].markerWidth : NaN;
+check(
+  `top fixture: \`10.\` content is one digit wider (${scale(extra)}px)`,
+  extra >= em * 0.35 && extra <= em * 0.75,
+  true
+);
+
+// Nested ordered list; caret on the outermost last row so both nested rows are
+// previewed (a nested raw caret line shows its real spaces by design).
+await loadDoc('1. one\n   1. nested\n   2. nested two\n2. two');
+await caretOn(3);
+measured = await measureLines();
+rows = measured.rows;
+const nestedEm = measured.em;
+check('nested fixture: caret line stays raw', rows[3]?.cls.includes('cm-activeLine'), true);
+check(
+  'nested fixture: indent is hidden in previewed rows',
+  rows.slice(0, 3).every((r) => !/^[ \t]/.test(r.text)),
+  true
+);
+check(
+  'nested fixture: markers stay raw',
+  rows.slice(0, 3).every((r) => /^\d{1,9}[.)][ \t]/.test(r.text)),
+  true
+);
+const topLevel = [rows[0]];
+const nestedLevel = [rows[1], rows[2]];
+check('nested fixture top level: marker aligns', Math.abs(rows[0].markerX - rows[3].markerX) <= 1, true);
+check('nested fixture: nested markers align', spread(nestedLevel.map((r) => r.markerX)) <= 1, true);
+check(
+  'nested fixture: nested content aligns',
+  spread(nestedLevel.map((r) => r.contentX)) <= 1.5,
+  true
+);
+// Each hidden source space pulls the marker in by 0.5em, so a 3-space nested
+// item starts exactly 1.5em past the top level.
+const nestedOffset = nestedLevel[0].markerX - topLevel[0].markerX;
+check(
+  `nested fixture: nesting step is 3 x 0.5em (${scale(nestedOffset)}px)`,
+  Math.abs(nestedOffset - nestedEm * 1.5) <= 1,
+  true
+);
+check(
+  'nested fixture: nested content follows its raw marker',
+  nestedLevel.every((r) => r.markerWidth <= nestedEm * 1.5),
   true
 );
 
