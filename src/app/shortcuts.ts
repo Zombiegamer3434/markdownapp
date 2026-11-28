@@ -11,6 +11,9 @@ export type ShortcutAction =
   | 'save'
   | 'save-as'
   | 'find'
+  | 'close-tab'
+  | 'next-tab'
+  | 'prev-tab'
   | 'zoom-in'
   | 'zoom-out'
   | 'zoom-reset';
@@ -33,6 +36,11 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
   { chord: 'Mod+O', action: 'open', keys: ['o'], shift: false },
   { chord: 'Mod+S', action: 'save', keys: ['s'], shift: false },
   { chord: 'Mod+Shift+S', action: 'save-as', keys: ['s'], shift: true },
+  // Intercepted before the webview's own close-window accelerator on macOS.
+  { chord: 'Mod+W', action: 'close-tab', keys: ['w'], shift: false },
+  // Shift+]/[ report the shifted glyph on most layouts; accept both forms.
+  { chord: 'Mod+Shift+]', action: 'next-tab', keys: [']', '}'], shift: true },
+  { chord: 'Mod+Shift+[', action: 'prev-tab', keys: ['[', '{'], shift: true },
   // `Ctrl+=` and `Ctrl+Shift+=` report '=' and '+' respectively; numpad add
   // also reports '+'.
   { chord: 'Mod+=', action: 'zoom-in', keys: ['=', '+'] },
@@ -78,6 +86,8 @@ export function installShortcuts(handlers: ShortcutHandlers): () => void {
     handlers[action]();
   };
 
-  window.addEventListener('keydown', onKeyDown);
-  return () => window.removeEventListener('keydown', onKeyDown);
+  // Capture so Mod+W is claimed before the webview's close-window accelerator
+  // or CodeMirror's handlers get a chance to act on it.
+  window.addEventListener('keydown', onKeyDown, true);
+  return () => window.removeEventListener('keydown', onKeyDown, true);
 }

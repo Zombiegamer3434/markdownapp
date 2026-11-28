@@ -30,6 +30,7 @@ import { buildFences } from './blocks/fences';
 import { buildHr } from './blocks/hr';
 import { buildImages } from './blocks/images';
 import { buildQuotes } from './blocks/quotes';
+import { buildTable, collectTables } from './blocks/tables';
 
 export interface LiveRenderOptions {
   /** Map a markdown image src (often a relative path) to a URL the webview can load. */
@@ -128,6 +129,12 @@ export function buildLiveDecorations(
   const doc = state.doc;
   const activeLines = activeLineNumbers(state);
   const { fence, content: codeLines } = collectCodeBlocks(doc);
+  // Tables consume the fence/code map above instead of scanning for fences
+  // again; a `|` row inside a fenced block is just code.
+  const tableRows = collectTables(
+    doc,
+    (ln) => fence.has(ln) || codeLines.has(ln)
+  );
   const pending: PendingDeco[] = [];
 
   for (let ln = 1; ln <= doc.lines; ln++) {
@@ -163,6 +170,20 @@ export function buildLiveDecorations(
         })
       );
       // Never run inline/block markdown over code content.
+      continue;
+    }
+
+    const tableRow = tableRows.get(ln);
+    if (tableRow) {
+      pending.push(
+        ...buildTable(
+          line,
+          { active: activeLines.has(ln), claimed: [], resolveImage },
+          tableRow
+        )
+      );
+      // Table rows keep their cell source as-is; only the pipes and row chrome
+      // are decorated, so later inline rules must not claim the same spans.
       continue;
     }
 

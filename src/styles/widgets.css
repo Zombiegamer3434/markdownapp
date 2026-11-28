@@ -75,10 +75,84 @@
   color: var(--accent);
 }
 
+/* The checkbox is a pseudo-element, but a visible hand sells the click target;
+   events still target the line, which is what taskToggle.ts hit-tests. */
+.cm-line.ty-task::before {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
 /* Ordered markers stay visible; a hanging indent aligns wrapped text. */
 .cm-line.ty-ordered {
   padding-left: calc(var(--ty-indent, 0) * 0.5em + 2.1em) !important;
   text-indent: -2.1em;
+}
+
+/* ---- GFM tables (styled source, not a full grid) ---- */
+
+.cm-line.ty-table-header,
+.cm-line.ty-table-row {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.9em;
+  line-height: 1.9;
+  padding-left: 12px !important;
+  padding-right: 12px !important;
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+
+.cm-line.ty-table-header {
+  font-weight: 700;
+  background: var(--code-bg);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}
+
+.cm-line.ty-table-row {
+  border-bottom: 1px solid var(--faint);
+}
+
+.cm-line.ty-table-first {
+  border-top-left-radius: 8px;
+  border-top-right-radius: 8px;
+}
+
+.cm-line.ty-table-last {
+  border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 8px;
+}
+
+/* The delimiter row collapses to zero height and becomes a separator between
+   the header and the first body row. */
+.cm-line.ty-table-delim {
+  height: 0 !important;
+  min-height: 0 !important;
+  line-height: 0 !important;
+  font-size: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0;
+  overflow: hidden;
+}
+
+/* Inline-block cell span + pipe widget give the 8px horizontal cell padding. */
+.ty-cell {
+  display: inline-block;
+  padding: 0 8px;
+}
+
+.ty-pipe {
+  display: inline-block;
+  padding: 0 1px;
+  color: var(--border);
+  font-weight: 400;
+}
+
+.cm-line.ty-table-header .ty-pipe {
+  color: var(--muted);
 }
 
 /* ---- Horizontal rule widget ---- */

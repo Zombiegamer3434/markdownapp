@@ -17,6 +17,7 @@ import {
 import { tags } from '@lezer/highlight';
 import { smoothCursor } from '../editor/cursor/smoothCursor';
 import { formatKeymap } from '../editor/extensions/format';
+import { taskToggle } from '../editor/extensions/taskToggle';
 import { livePreview, type LiveRenderOptions } from '../editor/livePreview';
 import '../editor/cursor/caret.css';
 
@@ -93,6 +94,7 @@ export function createEditor(
     doc: initialDoc,
     extensions: [
       formatKeymap,
+      taskToggle,
       keymap.of([...defaultKeymap, ...historyKeymap]),
       history(),
       drawSelection(),

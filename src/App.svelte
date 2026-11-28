@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import { get } from 'svelte/store';
   import { createEditor, defaultContent } from './lib/editor';
   import {
     openMarkdownFile,
@@ -13,18 +14,34 @@
   } from './files';
   import { convertFileSrc } from '@tauri-apps/api/core';
   import type { EditorView } from '@codemirror/view';
-  import { EditorSelection } from '@codemirror/state';
+  import {
+    Compartment,
+    EditorSelection,
+    EditorState,
+    StateEffect,
+    Transaction
+  } from '@codemirror/state';
+  import { history, historyField } from '@codemirror/commands';
   import Titlebar from './app/Titlebar.svelte';
+  import Tabs from './app/Tabs.svelte';
   import Statusbar from './app/Statusbar.svelte';
   import {
+    activeIndex,
     activePath,
+    addDoc,
     charCount,
-    dirty,
+    closeDoc,
     displayName,
+    fileName,
+    findDocByPath,
     focusMode,
+    openDocs,
+    setActive,
+    updateDoc,
     wordCount,
     zoomHint,
-    zoomLevel
+    zoomLevel,
+    type Doc
   } from './app/stores';
   import { get as getSettings, subscribe as subscribeSettings, type UiSettings } from './settings/store';
   import { applyZoom, handleZoomWheel, resetZoom, zoomIn, zoomOut } from './settings/zoom';
@@ -34,12 +51,36 @@
     type ShortcutHandlers
   } from './app/shortcuts';
 
+  interface TabsTestApi {
+    openDoc(name: string, content: string): Promise<number>;
+    selectTab(index: number): Promise<void>;
+    closeTab(index: number): Promise<void>;
+    state(): { activeIndex: number; docs: Doc[] };
+  }
+
+  type TestWindow = Window & { __bareTabs?: TabsTestApi };
+
+  function testWindow(): TestWindow {
+    return window as TestWindow;
+  }
+
+  // A throwaway state gives us an empty history value without touching the
+  // editor's private field class. Swapping tabs re-initialises the field with
+  // it, which is how the single view gets a clean undo stack per document.
+  const emptyHistory = EditorState.create({ extensions: [history()] }).field(historyField);
+  const historyReset = new Compartment();
+
   let editorEl: HTMLDivElement;
+  let editorWrap: HTMLElement;
   let view: EditorView | undefined;
   let inTauri = false;
   let unlistens: Array<() => void> = [];
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let saveInFlight: Promise<void> | null = null;
+  let saveQueued = false;
   let zoomHintTimer: ReturnType<typeof setTimeout> | undefined;
+  let suppressChange = false;
+  let historyResetAttached = false;
 
   $: if (typeof document !== 'undefined') document.title = $displayName;
 
@@ -64,64 +105,261 @@
     return convertFileSrc(joined);
   }
 
-  function setText(text: string): void {
-    if (!view) return;
-    view.dispatch({
-      changes: { from: 0, to: view.state.doc.length, insert: text },
-      selection: EditorSelection.single(0)
+  /** Save the active tab, but only when it has a path and we are in Tauri. */
+  async function persistActive(): Promise<void> {
+    const index = get(activeIndex);
+    const doc = get(openDocs)[index];
+    if (!doc?.path || !inTauri) return;
+
+    const path = doc.path;
+    const text = getText();
+    try {
+      await saveMarkdownFile(path, text);
+      // The user may have switched while the disk write was in flight.
+      if (get(openDocs)[index]?.path === path) {
+        updateDoc(index, { content: text, dirty: false });
+      }
+    } catch (e) {
+      console.error('autosave failed', e);
+    }
+  }
+
+  function queueSave(): void {
+    if (saveInFlight) {
+      saveQueued = true;
+      return;
+    }
+    saveInFlight = persistActive().finally(() => {
+      saveInFlight = null;
+      if (saveQueued) {
+        saveQueued = false;
+        queueSave();
+      }
     });
   }
 
   function scheduleAutosave(): void {
-    if (!$activePath || !inTauri) return;
+    const doc = get(openDocs)[get(activeIndex)];
+    if (!doc?.path || !inTauri) return;
     if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(async () => {
-      try {
-        await saveMarkdownFile($activePath, getText());
-        dirty.set(false);
-      } catch (e) {
-        console.error('autosave failed', e);
-      }
+    saveTimer = setTimeout(() => {
+      saveTimer = undefined;
+      queueSave();
     }, 800);
+  }
+
+  /** Flush a pending debounce (and any in-flight write) before leaving a tab. */
+  async function flushAutosave(): Promise<void> {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = undefined;
+      queueSave();
+    }
+    while (saveInFlight) await saveInFlight;
+  }
+
+  /** Remember caret and scroll for the tab currently in the view. */
+  function captureViewState(index: number): void {
+    if (!view || index < 0 || index >= get(openDocs).length) return;
+    const range = view.state.selection.main;
+    updateDoc(index, {
+      selection: { anchor: range.anchor, head: range.head },
+      scrollTop: editorWrap?.scrollTop ?? 0
+    });
+  }
+
+  /**
+   * Swap the document inside the one EditorView. The view itself is never
+   * recreated; only its state (doc, selection, history) changes.
+   */
+  function loadActive(index: number): void {
+    const doc = get(openDocs)[index];
+    if (!view || !doc) return;
+
+    const length = doc.content.length;
+    const anchor = Math.max(0, Math.min(doc.selection?.anchor ?? 0, length));
+    const head = Math.max(0, Math.min(doc.selection?.head ?? anchor, length));
+
+    // Undo history is reset on every switch instead of being kept per tab.
+    const reset = historyField.init(() => emptyHistory);
+    const effects = historyResetAttached
+      ? historyReset.reconfigure(reset)
+      : StateEffect.appendConfig.of(historyReset.of(reset));
+    historyResetAttached = true;
+
+    suppressChange = true;
+    try {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: doc.content },
+        selection: EditorSelection.single(anchor, head),
+        annotations: Transaction.addToHistory.of(false),
+        effects
+      });
+    } finally {
+      suppressChange = false;
+    }
+
+    count(doc.content);
+    const top = doc.scrollTop ?? 0;
+    requestAnimationFrame(() => {
+      if (editorWrap && get(activeIndex) === index) editorWrap.scrollTop = top;
+    });
+  }
+
+  /** Persist the outgoing tab, then load the incoming one. */
+  async function selectTab(index: number): Promise<void> {
+    if (index < 0 || index >= get(openDocs).length) return;
+    const current = get(activeIndex);
+    if (index === current) {
+      view?.focus();
+      return;
+    }
+
+    captureViewState(current);
+    await flushAutosave();
+    setActive(index);
+    loadActive(index);
+    view?.focus();
+  }
+
+  async function cycleTab(delta: number): Promise<void> {
+    const total = get(openDocs).length;
+    if (total < 2) return;
+    const next = (get(activeIndex) + delta + total) % total;
+    await selectTab(next);
   }
 
   async function handleOpen(): Promise<void> {
     const res = await openMarkdownFile();
     if (!res) return;
-    activePath.set(res.path);
-    setText(res.contents);
-    count(res.contents);
-    dirty.set(false);
+    await openDocument(res.path, res.contents);
+  }
+
+  /** Open into an existing tab, or reuse a pristine Untitled tab. */
+  async function openDocument(path: string, contents: string): Promise<void> {
+    const existing = findDocByPath(path);
+    if (existing >= 0) {
+      await selectTab(existing);
+      return;
+    }
+
+    const name = fileName(path);
+    const pristine = get(openDocs).findIndex((doc) => doc.path === null && !doc.dirty);
+
+    if (pristine >= 0) {
+      const wasActive = pristine === get(activeIndex);
+      if (!wasActive) {
+        captureViewState(get(activeIndex));
+        await flushAutosave();
+        setActive(pristine);
+      }
+      updateDoc(pristine, {
+        path,
+        name,
+        content: contents,
+        dirty: false,
+        selection: { anchor: 0, head: 0 },
+        scrollTop: 0
+      });
+      loadActive(pristine);
+      view?.focus();
+      return;
+    }
+
+    const index = addDoc({ path, name, content: contents, dirty: false });
+    await selectTab(index);
     view?.focus();
   }
 
   async function openPath(path: string): Promise<void> {
+    const existing = findDocByPath(path);
+    if (existing >= 0) {
+      await selectTab(existing);
+      return;
+    }
     try {
       const contents = await readMarkdownFile(path);
-      activePath.set(path);
-      setText(contents);
-      count(contents);
-      dirty.set(false);
-      view?.focus();
+      await openDocument(path, contents);
     } catch (e) {
       console.error('failed to open', path, e);
     }
   }
 
   async function handleSave(): Promise<void> {
-    const next = await saveMarkdownFile($activePath, getText());
+    const index = get(activeIndex);
+    const doc = get(openDocs)[index];
+    if (!doc) return;
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
+
+    const text = getText();
+    const next = await saveMarkdownFile(doc.path, text);
     if (next) {
-      activePath.set(next);
-      dirty.set(false);
+      updateDoc(index, { path: next, name: fileName(next), content: text, dirty: false });
     }
   }
 
   async function handleSaveAs(): Promise<void> {
-    const next = await saveMarkdownFileAs(getText());
-    if (next) {
-      activePath.set(next);
-      dirty.set(false);
+    const index = get(activeIndex);
+    if (!get(openDocs)[index]) return;
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = undefined;
     }
+
+    const text = getText();
+    const next = await saveMarkdownFileAs(text);
+    if (next) {
+      updateDoc(index, { path: next, name: fileName(next), content: text, dirty: false });
+    }
+  }
+
+  async function closeTab(index: number): Promise<void> {
+    const docs = get(openDocs);
+    if (index < 0 || index >= docs.length) return;
+
+    const previousActive = get(activeIndex);
+    if (index === previousActive) {
+      captureViewState(index);
+      await flushAutosave();
+    }
+
+    const doc = get(openDocs)[index];
+    if (doc?.dirty) {
+      // A headless/host view without a dialog leaves the tab untouched.
+      if (typeof confirm !== 'function') return;
+      if (!confirm(`"${doc.name}" has unsaved changes. Close without saving?`)) return;
+    }
+
+    closeDoc(index);
+    const remaining = get(openDocs);
+
+    if (remaining.length === 0) {
+      const fresh = addDoc({ path: null, name: 'Untitled.md', content: defaultContent });
+      setActive(fresh);
+      loadActive(fresh);
+      return;
+    }
+
+    if (index === previousActive) {
+      loadActive(get(activeIndex));
+    }
+  }
+
+  function installTestApi(): void {
+    if (!import.meta.env.DEV) return;
+    testWindow().__bareTabs = {
+      openDoc: async (name, content) => {
+        const index = addDoc({ path: null, name, content, dirty: false });
+        await selectTab(index);
+        return index;
+      },
+      selectTab,
+      closeTab,
+      state: () => ({ activeIndex: get(activeIndex), docs: get(openDocs) })
+    };
   }
 
   /** Reflect persisted UI settings into the document + shell stores. */
@@ -143,6 +381,9 @@
     save: () => void handleSave(),
     'save-as': () => void handleSaveAs(),
     find: () => console.debug('[shortcuts] Find is not implemented yet'),
+    'close-tab': () => void closeTab(get(activeIndex)),
+    'next-tab': () => void cycleTab(1),
+    'prev-tab': () => void cycleTab(-1),
     'zoom-in': () => {
       zoomIn();
       announceZoom();
@@ -169,19 +410,29 @@
 
   onMount(() => {
     inTauri = isTauri();
+    historyResetAttached = false;
     const unsubscribeSettings = subscribeSettings(applySettings);
 
+    if (get(openDocs).length === 0) {
+      addDoc({ path: null, name: 'Untitled.md', content: defaultContent, dirty: false });
+      setActive(0);
+    }
+    const initial = get(openDocs)[get(activeIndex)];
+
     view = createEditor(editorEl, {
-      initialDoc: defaultContent,
+      initialDoc: initial?.content ?? defaultContent,
       resolveImage,
       onChange: (text) => {
+        if (suppressChange) return;
         count(text);
-        dirty.set(true);
+        updateDoc(get(activeIndex), { content: text, dirty: true });
         scheduleAutosave();
       }
     });
-    count(defaultContent);
+    count(initial?.content ?? defaultContent);
     view.focus();
+
+    installTestApi();
 
     (async () => {
       const menuUnlistens = await Promise.all(
@@ -220,13 +471,19 @@
     unlistens.forEach((fn) => fn());
     view?.destroy();
     view = undefined;
+    if (import.meta.env.DEV && testWindow().__bareTabs) delete testWindow().__bareTabs;
   });
 </script>
 
 <div class="app" class:focus-mode={$focusMode}>
   <Titlebar {inTauri} on:open={() => void handleOpen()} on:save={() => void handleSave()} />
 
-  <main class="editor-wrap">
+  <Tabs
+    on:activate={(event) => void selectTab(event.detail)}
+    on:close={(event) => void closeTab(event.detail)}
+  />
+
+  <main class="editor-wrap" bind:this={editorWrap}>
     <div class="editor-column">
       <div class="editor" bind:this={editorEl}></div>
     </div>
