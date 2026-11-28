@@ -4612,14 +4612,13 @@ dependencies = [
 
 [[package]]
 name = "whisper"
-version = "0.3.2"
+version = "0.3.3"
 dependencies = [
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
- "tauri-plugin-fs",
  "tauri-plugin-opener",
 ]
 

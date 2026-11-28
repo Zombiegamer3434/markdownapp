@@ -1,6 +1,6 @@
 # Whisper — feature backlog
 
-Status as of v0.3.2 (shipped).
+Status as of v0.3.3 (shipped).
 Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 ## Already working
@@ -42,6 +42,8 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 - [x] Save-As collision guard: refuses to write over a path already open in another tab
 - [x] Quit guard: flushes pending writes, prompts for unsaved untitled docs; `Cmd+Q` and Reload are guarded
 - [x] Open/save/autosave failures surface in the statusbar instead of only the console
+- [x] Atomic saves (temp + fsync + rename), mtime conflict detection, CRLF preserved per document
+- [x] Rename from a tab (double-click / F2), same-folder disk rename with collision checks
 - [x] Native macOS menus: File (New, New Tab, Open, Save, Save As, Close Tab, Quit), Edit roles, Find, Zoom, View
 - [x] `.md`/`.markdown`/`.mdown`/`.mkd`/`.mdwn` file associations, double-click and Open With, cold-start file
 - [x] Settings persistence with migration from the pre-rename `bare.ui.settings.v1` key
@@ -50,7 +52,9 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 - [x] Universal macOS DMG (Apple Silicon + Intel) built by GitHub Actions, stable `Whisper.dmg` asset
 - [x] App icon: "B · Upstroke" — warm paper tile with the fading `w` (`src-tauri/icons/whisper-icon.svg`, full platform set generated with `tauri icon`)
 - [x] Headless regression suite: cursor, blink, format, tabs, tables, inline, fences, links, find, close guard, lists, tasks, settings
-- [x] `npm run check`, `npm run build`, `cargo check` clean
+- [x] `npm run check`, `npm run build`, `cargo check`, `cargo test` clean
+- [x] CI on push/PR; `npm run verify` boots its own preview server and runs all suites
+- [x] Restrictive CSP (prod + dev), unused fs plugin removed, version-consistency check in CI/release
 
 ## In flight (agents working)
 
@@ -102,6 +106,7 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 ## Platform and release
 
 - [ ] Windows and Linux builds
+- [ ] Switch the release runner off `macos-15-intel` to an arm64 runner with both targets; GitHub is phasing out Intel macOS runners
 - [ ] Notarized macOS build (removes the right-click-to-open first launch)
 - [ ] Auto-updater
 - [ ] Single-instance guard (second `Open With` should focus the running app)

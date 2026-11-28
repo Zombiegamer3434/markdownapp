@@ -44,6 +44,11 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Check version consistency
+        run: >-
+          node scripts/check-version.mjs --tag
+          "${{ github.ref_type == 'tag' && github.ref_name || steps.ver.outputs.tag }}"
+
       # Ad-hoc signing keeps the universal binary launchable on Apple Silicon.
       # For a warning-free first launch, add an Apple Developer ID certificate
       # and notarization secrets (see the commented block at the bottom).
