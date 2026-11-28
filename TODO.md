@@ -37,6 +37,7 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 **Packaging and quality**
 - [x] Universal macOS DMG (Apple Silicon + Intel) built by GitHub Actions, stable `Whisper.dmg` asset
+- [x] App icon: "B · Upstroke" — warm paper tile with the fading `w` (`src-tauri/icons/whisper-icon.svg`, full platform set generated with `tauri icon`)
 - [x] Headless regression suite: cursor, blink, format, tabs, tables, inline, fences, links, find, close guard
 - [x] `npm run check`, `npm run build`, `cargo check` clean
 
