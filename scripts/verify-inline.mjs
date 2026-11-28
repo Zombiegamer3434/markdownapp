@@ -33,6 +33,10 @@ function check(name, actual, expected) {
 const content = [
   'A [label](https://example.com/page) and a [second](https://b.test).',
   '',
+  'my_file_name.md and 2 * 3 * 4 and a lone * star',
+  '',
+  'Markers *italic*, **bold** and ~~struck~~ must pair.',
+  '',
   '> quoted line',
   '',
   '![alt text](./missing.png)',
@@ -68,6 +72,37 @@ if (linkLine?.text.includes('https://')) {
   failures.push('link URL leaked into the preview');
 }
 
+// Literal markers in prose must survive untouched: this was a real bug where
+// every `_`/`*` was hidden, so `my_file_name.md` rendered as `myfilename.md`.
+const literalLine = lines.find((l) => l.text.includes('my_file_name'));
+check(
+  'literal underscores and asterisks survive',
+  literalLine?.text,
+  'my_file_name.md and 2 * 3 * 4 and a lone * star'
+);
+
+const emphasisLine = lines.find((l) => l.text.includes('must pair'));
+check('paired markers hide but keep their text', emphasisLine?.text, 'Markers italic, bold and struck must pair.');
+
+const strike = await page.evaluate(() => {
+  const el = document.querySelector('.ty-strike');
+  if (!el) return null;
+  return { text: el.textContent, decoration: getComputedStyle(el).textDecorationLine };
+});
+check('strikethrough renders with a line', strike?.text, 'struck');
+check('strikethrough has line-through', strike?.decoration, 'line-through');
+
+// Typography is owned by src/styles/editor.css; a CM theme rule must not
+// quietly put the body back to serif.
+const bodyFamily = await page.evaluate(
+  () => getComputedStyle(document.querySelector('.cm-content')).fontFamily
+);
+if (/serif/i.test(bodyFamily) && !/sans-serif/i.test(bodyFamily)) {
+  failures.push(`body font should be sans, got ${bodyFamily}`);
+} else {
+  console.log('ok - body text uses the sans stack');
+}
+
 const quotes = lines.filter((l) => l.cls.includes('ty-quote'));
 check('quote line is styled', quotes.length, 1);
 check('quote marker is hidden in preview', quotes[0]?.text, 'quoted line');
@@ -101,6 +136,16 @@ const active = await page.evaluate(() => {
   return line ? line.textContent : null;
 });
 check('quote marker returns on the caret line', active, '> quoted line');
+
+// Tab must indent inside the editor instead of moving focus out of it.
+await page.keyboard.press('Tab');
+await page.waitForTimeout(200);
+const afterTab = await page.evaluate(() => ({
+  inEditor: !!document.activeElement?.closest?.('.cm-editor'),
+  text: document.querySelector('.cm-line.cm-activeLine')?.textContent ?? null
+}));
+check('Tab keeps focus in the editor', afterTab.inEditor, true);
+check('Tab indents the current line', afterTab.text, '  > quoted line');
 
 await page.close();
 await browser.close();

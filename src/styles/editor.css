@@ -114,6 +114,12 @@
   padding-top: 0.6em !important;
 }
 
+/* `~~text~~`: CM has no syntax tag for strikethrough, so the rule adds it. */
+.ty-strike {
+  text-decoration: line-through;
+  text-decoration-color: var(--muted);
+}
+
 /* Inline code + codeblock-ish tint (single-line barebones) */
 .ty-code {
   font-family: var(--mono);

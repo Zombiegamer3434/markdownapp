@@ -8,7 +8,12 @@ import {
   keymap,
   highlightActiveLine
 } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab
+} from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import {
   syntaxHighlighting,
@@ -62,7 +67,9 @@ const typoraTheme = EditorView.theme({
     color: 'var(--fg)'
   },
   '.cm-content': {
-    fontFamily: 'var(--serif)'
+    // `inherit` keeps typography owned by src/styles/editor.css; setting a
+    // family here outranked the CSS and silently kept the body serif.
+    fontFamily: 'inherit'
   },
   '.cm-line': {
     padding: '0'
@@ -95,7 +102,7 @@ export function createEditor(
     extensions: [
       formatKeymap,
       taskToggle,
-      keymap.of([...defaultKeymap, ...historyKeymap]),
+      keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
       history(),
       drawSelection(),
       EditorView.lineWrapping,
