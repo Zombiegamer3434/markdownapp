@@ -12,8 +12,20 @@
 
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
-    Emitter,
+    Emitter, Manager,
 };
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+use tauri::RunEvent;
+
+/// File path handed to us by the OS before the webview was ready
+/// (e.g. double-clicking a `.md` file in Finder while Bare is closed).
+struct PendingFile(std::sync::Mutex<Option<String>>);
+
+/// Take the pending OS-opened path exactly once.
+#[tauri::command]
+fn take_pending_file(state: tauri::State<'_, PendingFile>) -> Option<String> {
+    state.0.lock().ok().and_then(|mut guard| guard.take())
+}
 
 /// Read a markdown (text) file into memory.
 #[tauri::command]
@@ -38,11 +50,16 @@ fn save_file(path: String, contents: String) -> Result<(), String> {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![open_file, save_file])
+        .manage(PendingFile(std::sync::Mutex::new(None)))
+        .invoke_handler(tauri::generate_handler![
+            open_file,
+            save_file,
+            take_pending_file
+        ])
         .menu(|app| {
             Menu::with_items(
                 app,
@@ -117,6 +134,42 @@ fn main() {
                 let _ = app.emit(name, ());
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    // Windows/Linux: the OS hands us the file path as argv[1].
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+    if let Some(path) = std::env::args().nth(1) {
+        if std::path::Path::new(&path).is_file() {
+            store_pending(app.handle(), path);
+        }
+    }
+
+    app.run(|app_handle, event| {
+        // macOS/iOS/Android: double-clicked files and "Open With" arrive here.
+        // (Other platforms deliver the path through argv, handled below.)
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+        if let RunEvent::Opened { urls } = event {
+            for url in urls {
+                if let Ok(path) = url.to_file_path() {
+                    store_pending(app_handle, path.to_string_lossy().into_owned());
+                }
+            }
+        }
+
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+        {
+            let _ = (app_handle, event);
+        }
+    });
+}
+
+/// Remember an OS-supplied path (for the cold-start case) and notify the UI.
+fn store_pending(handle: &tauri::AppHandle, path: String) {
+    if let Some(state) = handle.try_state::<PendingFile>() {
+        if let Ok(mut slot) = state.0.lock() {
+            *slot = Some(path.clone());
+        }
+    }
+    let _ = handle.emit("open-path", path);
 }

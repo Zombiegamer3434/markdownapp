@@ -51,13 +51,28 @@ included as comments in the workflow.
 On Linux CI/container `cargo check` needs GTK/WebKit:
 `sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev`
 
-## What works (MVP)
+## What works
 
 - Full-height editor, 720px column, light/dark via `prefers-color-scheme`
-- Typora live hiding: `# ** * ~~ \`code\` [link](url)` hide when line unfocused
+- Typora live preview: headings, bold/italic, inline code, links and blockquotes render; active line shows raw markdown
+- Live blocks: bullet + task lists (`☐`/`☑`), ordered lists with hanging indent, fenced code panels, horizontal rules, inline images
 - Smooth cursor: RAF exponential lerp ~120ms, blink pause 400ms, teleport >3 lines, `prefers-reduced-motion` safe (see README-SMOOTH.md)
 - Open/Save/Save-As via native dialog + `Cmd-O/S/Shift-S`, menu events, dirty dot, 800ms autosave
+- Opens `.md` files from Finder / double-click / "Open With" (cold start handled)
 - Focus mode toggle, word/char count
+
+## Make it the default Markdown app
+
+After installing the DMG:
+
+1. Right-click any `.md` file → **Get Info**
+2. **Open With** → **Bare** → **Change All…**
+
+Or with `duti`:
+
+```bash
+duti -s com.markdownapp.bare md all
+```
 
 ## Structure
 
