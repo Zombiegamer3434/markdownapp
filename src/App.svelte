@@ -10,30 +10,26 @@
     onOpenPath,
     readMarkdownFile,
     isTauri
-  } from './lib/tauriFile';
+  } from './files';
+  import { convertFileSrc } from '@tauri-apps/api/core';
   import type { EditorView } from '@codemirror/view';
   import { EditorSelection } from '@codemirror/state';
-  import { convertFileSrc } from '@tauri-apps/api/core';
+  import Titlebar from './app/Titlebar.svelte';
+  import Statusbar from './app/Statusbar.svelte';
+  import { activePath, charCount, dirty, displayName, focusMode, wordCount } from './app/stores';
 
   let editorEl: HTMLDivElement;
   let view: EditorView | undefined;
-  let focusMode = false;
-  let words = 0;
-  let chars = 0;
-  let filePath: string | null = null;
-  let dirty = false;
   let inTauri = false;
   let unlistens: Array<() => void> = [];
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
 
-  $: docName = filePath ? filePath.split(/[\\/]/).pop() : 'Untitled.md';
-  $: displayName = `${docName ?? 'Untitled.md'}${dirty ? ' •' : ''}`;
-  $: if (typeof document !== 'undefined') document.title = displayName;
+  $: if (typeof document !== 'undefined') document.title = $displayName;
 
   function count(text: string): void {
-    chars = text.length;
+    charCount.set(text.length);
     const trimmed = text.trim();
-    words = trimmed ? trimmed.split(/\s+/).length : 0;
+    wordCount.set(trimmed ? trimmed.split(/\s+/).length : 0);
   }
 
   function getText(): string {
@@ -44,8 +40,9 @@
   function resolveImage(src: string): string {
     if (!src) return src;
     if (/^(https?:|data:|blob:|asset:|file:)/i.test(src)) return src;
-    if (!inTauri || !filePath) return src;
-    const base = filePath.replace(/[\\/][^\\/]*$/, '');
+    const path = $activePath;
+    if (!inTauri || !path) return src;
+    const base = path.replace(/[\\/][^\\/]*$/, '');
     const joined = src.startsWith('/') ? src : `${base}/${src.replace(/^\.\//, '')}`;
     return convertFileSrc(joined);
   }
@@ -59,12 +56,12 @@
   }
 
   function scheduleAutosave(): void {
-    if (!filePath || !inTauri) return;
+    if (!$activePath || !inTauri) return;
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       try {
-        await saveMarkdownFile(filePath, getText());
-        dirty = false;
+        await saveMarkdownFile($activePath, getText());
+        dirty.set(false);
       } catch (e) {
         console.error('autosave failed', e);
       }
@@ -74,20 +71,20 @@
   async function handleOpen(): Promise<void> {
     const res = await openMarkdownFile();
     if (!res) return;
-    filePath = res.path;
+    activePath.set(res.path);
     setText(res.contents);
     count(res.contents);
-    dirty = false;
+    dirty.set(false);
     view?.focus();
   }
 
   async function openPath(path: string): Promise<void> {
     try {
       const contents = await readMarkdownFile(path);
-      filePath = path;
+      activePath.set(path);
       setText(contents);
       count(contents);
-      dirty = false;
+      dirty.set(false);
       view?.focus();
     } catch (e) {
       console.error('failed to open', path, e);
@@ -95,18 +92,18 @@
   }
 
   async function handleSave(): Promise<void> {
-    const next = await saveMarkdownFile(filePath, getText());
+    const next = await saveMarkdownFile($activePath, getText());
     if (next) {
-      filePath = next;
-      dirty = false;
+      activePath.set(next);
+      dirty.set(false);
     }
   }
 
   async function handleSaveAs(): Promise<void> {
     const next = await saveMarkdownFileAs(getText());
     if (next) {
-      filePath = next;
-      dirty = false;
+      activePath.set(next);
+      dirty.set(false);
     }
   }
 
@@ -117,7 +114,7 @@
       resolveImage,
       onChange: (text) => {
         count(text);
-        dirty = true;
+        dirty.set(true);
         scheduleAutosave();
       }
     });
@@ -163,19 +160,8 @@
   });
 </script>
 
-<div class="app" class:focus-mode={focusMode}>
-  <header class="titlebar" data-tauri-drag-region>
-    <span class="doc-name" title={filePath ?? ''}>{displayName}</span>
-    <div class="spacer"></div>
-    {#if inTauri}
-      <button class="tb-btn" on:click={handleOpen}>Open</button>
-      <button class="tb-btn" on:click={handleSave}>Save</button>
-    {/if}
-    <label class="focus-toggle">
-      <input type="checkbox" bind:checked={focusMode} />
-      Focus
-    </label>
-  </header>
+<div class="app" class:focus-mode={$focusMode}>
+  <Titlebar {inTauri} on:open={() => void handleOpen()} on:save={() => void handleSave()} />
 
   <main class="editor-wrap">
     <div class="editor-column">
@@ -183,25 +169,5 @@
     </div>
   </main>
 
-  <footer class="statusbar">
-    <span>{words} words</span>
-    <span>{chars} chars</span>
-  </footer>
+  <Statusbar />
 </div>
-
-<style>
-  .tb-btn {
-    -webkit-app-region: no-drag;
-    background: transparent;
-    border: 1px solid var(--border);
-    color: var(--muted);
-    font-size: 12px;
-    border-radius: 6px;
-    padding: 3px 10px;
-    cursor: pointer;
-  }
-  .tb-btn:hover {
-    color: var(--fg);
-    border-color: var(--muted);
-  }
-</style>

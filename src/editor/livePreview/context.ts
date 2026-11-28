@@ -1,0 +1,110 @@
+import { type EditorState, type Line } from '@codemirror/state';
+import { Decoration } from '@codemirror/view';
+
+export type PendingDeco = { from: number; to: number; deco: Decoration };
+
+/** Map a markdown image src (often a relative path) to a URL the webview can load. */
+export type ResolveImage = (src: string) => string;
+
+/** First/last flags for a content row inside a fenced code block. */
+export interface CodeLineInfo {
+  first: boolean;
+  last: boolean;
+}
+
+export interface LineContext {
+  /** True when the caret (or any line of a multi-line selection) is on this line. */
+  active: boolean;
+  /** Spans already consumed by an earlier, more specific construct. */
+  claimed: Array<[number, number]>;
+  resolveImage: ResolveImage;
+}
+
+/** Which part of a fenced code block a line belongs to. */
+export type FenceLine =
+  | { kind: 'delimiter' }
+  | ({ kind: 'content' } & CodeLineInfo);
+
+export interface FenceLineContext extends LineContext {
+  fence: FenceLine;
+}
+
+/* ---- Block syntax ---- */
+
+export const HEADING_RE = /^(#{1,6})\s/;
+export const QUOTE_RE = /^\s*>\s?/;
+export const FENCE_OPEN_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
+export const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+export const HR_RE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
+
+/* ---- List syntax ---- */
+
+export const TASK_RE = /^([ \t]*)([-*+])([ \t]+)\[([ xX])\](?:[ \t]+|$)/;
+export const BULLET_RE = /^([ \t]*)([-*+])([ \t]+)/;
+export const ORDERED_RE = /^([ \t]*)(\d{1,9})([.)])([ \t]+)/;
+
+/* ---- Inline syntax ---- */
+
+// Global regexes are only iterated with `String.prototype.matchAll`, which
+// clones the pattern and never mutates the shared `lastIndex`.
+export const IMAGE_RE = /!\[([^\]]*)\]\(([^)]*)\)/g;
+export const LINK_RE = /\[([^\]]*)\]\([^)]*\)/g;
+export const INLINE_CODE_RE = /`([^`]+?)`/g;
+export const EMPHASIS_RE = /(\*\*|__|\*|_|~~)/g;
+
+/** Build a line decoration, optionally with a hanging indent. */
+export function lineDeco(
+  className: string,
+  from: number,
+  indent?: number
+): PendingDeco {
+  const attributes =
+    indent === undefined || indent === 0
+      ? undefined
+      : { style: `--ty-indent: ${indent}` };
+  return {
+    from,
+    to: from,
+    deco: Decoration.line({ class: className, attributes })
+  };
+}
+
+export function activeLineNumbers(state: EditorState): Set<number> {
+  const doc = state.doc;
+  const active = new Set<number>();
+  for (const range of state.selection.ranges) {
+    const a = doc.lineAt(range.anchor).number;
+    const b = doc.lineAt(range.head).number;
+    const lo = Math.min(a, b);
+    const hi = Math.max(a, b);
+    for (let i = lo; i <= hi; i++) active.add(i);
+  }
+  return active;
+}
+
+/** Cheap identity for "which lines are active", to skip needless rebuilds. */
+export function activeLinesKey(state: EditorState): string {
+  return [...activeLineNumbers(state)].join(',');
+}
+
+export function findImageSource(raw: string): string {
+  // Drop an optional `"title"` / `'title'` suffix.
+  return raw.trim().replace(/[ \t]+(?:"[^"]*"|'[^']*')[ \t]*$/, '').trim();
+}
+
+export function overlapsClaimed(
+  ctx: LineContext,
+  from: number,
+  to: number
+): boolean {
+  return ctx.claimed.some(([a, b]) => from < b && to > a);
+}
+
+export function claimSpan(ctx: LineContext, from: number, to: number): void {
+  ctx.claimed.push([from, to]);
+}
+
+/** Start offset of a regex match within a line. */
+export function matchStart(line: Line, match: RegExpExecArray | RegExpMatchArray): number {
+  return line.from + (match.index ?? 0);
+}

@@ -16,7 +16,7 @@ import {
 } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { smoothCursor } from './smoothCursor';
-import { livePreview, type LiveRenderOptions } from './liveRender';
+import { livePreview, type LiveRenderOptions } from '../editor/livePreview';
 import './smoothCursor.css';
 
 export const defaultContent = `# Welcome

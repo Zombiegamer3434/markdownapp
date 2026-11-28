@@ -1,0 +1,52 @@
+/* Barebones Typora-like typography + theming.
+   Light/dark via CSS vars + prefers-color-scheme.
+   Editor pane is max-width 720px centered. */
+
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #1e1e1e;
+  --muted: #8a8a8a;
+  --faint: #e8e8e8;
+  --accent: #3273dc;
+  --selection: rgba(50, 115, 220, 0.18);
+  --code-bg: #f4f4f4;
+  --border: #e5e5e5;
+  --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif;
+  --serif: 'New York', Georgia, 'Times New Roman', serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --smooth-cursor-color: var(--fg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1e1e1e;
+    --fg: #e8e8e8;
+    --muted: #9a9a9a;
+    --faint: #2d2d2d;
+    --accent: #6aa1ff;
+    --selection: rgba(106, 161, 255, 0.28);
+    --code-bg: #2a2a2a;
+    --border: #333333;
+    /* Plain white caret in dark mode, like the native macOS one. */
+    --smooth-cursor-color: #ffffff;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+}

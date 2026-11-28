@@ -1,0 +1,21 @@
+/** OS "open with" / double-click integration. */
+
+import { tauriInvoke, isTauri } from './invoke';
+
+/** Path the OS asked us to open before the UI was ready (cold start). */
+export async function takePendingFile(): Promise<string | null> {
+  if (!isTauri()) return null;
+  return tauriInvoke<string | null>('take_pending_file');
+}
+
+/** Fires when a file is double-clicked / opened with Bare while it is running. */
+export async function onOpenPath(handler: (path: string) => void): Promise<() => void> {
+  if (!isTauri()) return () => {};
+  const { listen } = await import('@tauri-apps/api/event');
+  return listen<string>('open-path', (event) => handler(event.payload));
+}
+
+/** Read a known path (used by OS "open with" / double-click). */
+export async function readMarkdownFile(path: string): Promise<string> {
+  return tauriInvoke<string>('open_file', { path });
+}

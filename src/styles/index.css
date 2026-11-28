@@ -1,0 +1,7 @@
+/* Global stylesheet entry point.
+   Order matters: tokens define the vars, then shell, editor and widgets
+   consume them. Dark-mode overrides live in tokens.css and must stay first. */
+@import './tokens.css';
+@import './shell.css';
+@import './editor.css';
+@import './widgets.css';

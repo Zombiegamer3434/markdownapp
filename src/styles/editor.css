@@ -1,0 +1,111 @@
+/* ---- CodeMirror base ---- */
+
+.cm-editor {
+  background: transparent !important;
+  color: var(--fg);
+  font-family: var(--serif);
+  font-size: 16px;
+  line-height: 1.75;
+  height: 100%;
+}
+
+.cm-editor.cm-focused {
+  outline: none;
+}
+
+.cm-scroller {
+  overflow: visible !important;
+  font-family: inherit !important;
+}
+
+.cm-content {
+  caret-color: var(--accent);
+  padding: 0 !important;
+}
+
+.cm-line {
+  padding: 0 !important;
+}
+
+/* CodeMirror's own (hidden) cursor layer only; the fake caret must never
+   inherit this border. */
+.cm-cursorLayer .cm-cursor {
+  border-left-color: var(--accent) !important;
+}
+
+.cm-selectionBackground,
+.cm-content ::selection {
+  background: var(--selection) !important;
+}
+
+.cm-activeLine {
+  /* CodeMirror's base theme tints the caret's line (#cceeff44 in light mode,
+     #99eeff33 in dark). Specificity of that rule is higher, so !important. */
+  background: transparent !important;
+}
+
+/* Focus mode: dim everything except the active line */
+.focus-mode .cm-line {
+  opacity: 0.35;
+  transition: opacity 0.2s ease;
+}
+
+.focus-mode .cm-activeLine {
+  opacity: 1;
+}
+
+/* ---- Typora-style heading scale ---- */
+
+.ty-heading-1 {
+  font-size: 1.9em;
+  line-height: 1.3;
+  font-weight: 700;
+  padding-top: 0.6em !important;
+}
+
+.ty-heading-2 {
+  font-size: 1.6em;
+  line-height: 1.35;
+  font-weight: 700;
+  padding-top: 0.5em !important;
+}
+
+.ty-heading-3 {
+  font-size: 1.35em;
+  line-height: 1.4;
+  font-weight: 700;
+}
+
+.ty-heading-4 {
+  font-size: 1.18em;
+  line-height: 1.5;
+  font-weight: 700;
+}
+
+.ty-heading-5 {
+  font-size: 1.05em;
+  font-weight: 700;
+}
+
+.ty-heading-6 {
+  font-size: 1em;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* Inline code + codeblock-ish tint (single-line barebones) */
+.ty-code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  background: var(--code-bg);
+  border-radius: 4px;
+  padding: 0.1em 0.3em;
+}
+
+/* Blockquote line tint */
+.ty-quote {
+  color: var(--muted);
+  border-left: 3px solid var(--faint);
+  padding-left: 12px !important;
+  margin-left: -15px;
+}
