@@ -67,7 +67,7 @@ async function main() {
   expect(version !== null && VERSION_RE.test(version), `version is valid semver (${version})`);
   expect(sha256 !== null && SHA256_RE.test(sha256), 'sha256 is 64 lowercase hex characters');
   expect(/^\s*app\s+"Whisper\.app"$/m.test(cask), 'installs `Whisper.app`');
-  expect(/^\s*depends_on\s+macos:\s+">=\s*:big_sur"/m.test(cask), 'requires macOS 11 (Big Sur) or newer');
+  expect(/^\s*depends_on\s+macos:\s+:big_sur\b/m.test(cask), 'requires macOS 11 (Big Sur) or newer');
   expect(
     /^\s*zap\s+trash:\s*\[/m.test(cask) &&
       (cask.match(/com\.markdownapp\.whisper/g) ?? []).length >= 3,
@@ -84,10 +84,19 @@ async function main() {
 
   try {
     const tauri = JSON.parse(await readFile(join(root, 'src-tauri', 'tauri.conf.json'), 'utf8'));
-    expect(
-      version === tauri.version,
-      `version matches tauri.conf.json (${tauri.version})`
-    );
+    if (version === tauri.version) {
+      console.log(`ok: version matches tauri.conf.json (${tauri.version})`);
+    } else if (process.argv.includes('--strict-version')) {
+      fail(`version matches tauri.conf.json (${tauri.version})`);
+    } else {
+      // Between bumping the app version and publishing, the cask still pins
+      // the last published build; the release workflow's bump-cask job closes
+      // that window. Only --strict-version treats it as an error.
+      console.log(
+        `note: cask pins ${version}, app is ${tauri.version} (release in progress; ` +
+          'run with --strict-version after the bump job)'
+      );
+    }
   } catch (error) {
     fail(`cannot read src-tauri/tauri.conf.json: ${error.message}`);
   }
