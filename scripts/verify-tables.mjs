@@ -1,10 +1,8 @@
 // Headless regression check for GFM table styling + task checkbox toggles.
 // Run: npm run dev  (in another shell)  then: node scripts/verify-tables.mjs
-import { chromium } from 'playwright';
 import { inflateSync } from 'node:zlib';
 
-const URL = process.env.APP_URL ?? 'http://localhost:1420';
-const browser = await chromium.launch();
+import { finish, loadDoc, start } from './lib/harness.mjs';
 
 /** Perceptual lightness of an `[r, g, b]` pixel. */
 const luma = (p) => 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
@@ -80,17 +78,9 @@ function decodePng(buffer) {
   };
 }
 
-const errors = [];
-const failures = [];
-
-const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
-page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-page.on('console', (m) => {
-  if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+const { browser, page, errors, failures, check } = await start({
+  viewport: { width: 1100, height: 900 }
 });
-
-await page.goto(URL, { waitUntil: 'networkidle' });
-await page.waitForSelector('.cm-content', { timeout: 15000 });
 await page.click('.cm-content');
 await page.waitForTimeout(100);
 
@@ -111,24 +101,13 @@ const docLines = [
 
 // Load through the tab test API. Typing would let markdown's
 // insertNewlineContinueMarkup rewrite `- ` items mid-fixture.
-await page.evaluate(async (lines) => {
-  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
-  await window.__whisperTabs.openDoc('tables.md', lines.join('\n'));
-}, docLines);
+await loadDoc(page, 'tables.md', docLines.join('\n'));
 await page.waitForTimeout(400);
 
 // Park the caret on the final task row so the table is preview state.
 await page.click('.cm-content');
 await page.keyboard.press('Control+End');
 await page.waitForTimeout(300);
-
-function check(name, actual, expected) {
-  if (actual === expected) {
-    console.log(`ok - ${name}`);
-  } else {
-    failures.push(`${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
-  }
-}
 
 // The caret is on the last task row, so the whole table is inactive.
 const tableState = await page.evaluate(() => {
@@ -347,10 +326,7 @@ const wideContent = [
   '| src/editor/livePreview/inline/emphasis.ts | emphasis pairing |'
 ].join('\n');
 
-await page.evaluate(async (content) => {
-  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
-  await window.__whisperTabs.openDoc('wide-table.md', content);
-}, wideContent);
+await loadDoc(page, 'wide-table.md', wideContent);
 await page.waitForTimeout(400);
 await page.click('.cm-content');
 await page.keyboard.press('Control+End');
@@ -442,10 +418,7 @@ const userFixture = [
 ].join('\n');
 
 await page.setViewportSize({ width: 1100, height: 900 });
-await page.evaluate(async (content) => {
-  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
-  await window.__whisperTabs.openDoc('user-wide-table.md', content);
-}, userFixture);
+await loadDoc(page, 'user-wide-table.md', userFixture);
 await page.waitForTimeout(400);
 await page.click('.cm-content');
 // The fixture ends on a table row; park the caret on the heading instead so
@@ -599,10 +572,7 @@ const inlineFixture = [
 ].join('\n');
 
 await page.setViewportSize({ width: 1100, height: 900 });
-await page.evaluate(async (content) => {
-  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
-  await window.__whisperTabs.openDoc('inline-cells.md', content);
-}, inlineFixture);
+await loadDoc(page, 'inline-cells.md', inlineFixture);
 await page.waitForTimeout(400);
 await page.click('.cm-content');
 await page.keyboard.press('Control+End');
@@ -1064,10 +1034,7 @@ const wrapFixture = [
 ].join('\n');
 
 await page.setViewportSize({ width: 1100, height: 900 });
-await page.evaluate(async (content) => {
-  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
-  await window.__whisperTabs.openDoc('wrapped-table.md', content);
-}, wrapFixture);
+await loadDoc(page, 'wrapped-table.md', wrapFixture);
 await page.waitForTimeout(400);
 await page.click('.cm-content');
 // The fixture ends on a paragraph, so Control+End parks the caret off the table.
@@ -1172,10 +1139,7 @@ const threeColFixture = [
   'Tail line so the table is in preview state.'
 ].join('\n');
 
-await page.evaluate(async (content) => {
-  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
-  await window.__whisperTabs.openDoc('wrapped-three-col.md', content);
-}, threeColFixture);
+await loadDoc(page, 'wrapped-three-col.md', threeColFixture);
 await page.waitForTimeout(400);
 await page.click('.cm-content');
 await page.keyboard.press('Control+End');
@@ -1221,11 +1185,6 @@ console.log(
 );
 
 await page.close();
-
 await browser.close();
 
-if (errors.length > 0) console.log('errors:', errors);
-if (failures.length > 0) console.log('failures:', failures);
-const pass = failures.length === 0 && errors.length === 0;
-console.log(pass ? 'RESULT: PASS' : 'RESULT: FAIL');
-process.exit(pass ? 0 : 1);
+process.exit(finish({ errors, failures }));

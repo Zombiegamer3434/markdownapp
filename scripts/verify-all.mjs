@@ -1,17 +1,21 @@
 #!/usr/bin/env node
 // One command to verify Whisper end to end:
 //
-//   1. build the app (svelte-check + vite build)
-//   2. serve the build with `vite preview` on a free port
-//   3. run every scripts/verify-*.mjs sequentially against that URL
+//   1. build and smoke-test the real production bundle (scripts/verify-prod.mjs)
+//   2. build the app for the test suites (svelte-check + vite build)
+//   3. serve the build with `vite preview` on a free port
+//   4. run every scripts/verify-*.mjs sequentially against that URL
 //
 // The preview build runs with NODE_ENV=development because the Playwright
-// suites drive a few `import.meta.env.DEV`-only seams in the shell. It is still
-// a real bundle served by `vite preview`; CI separately runs the plain
-// production `npm run build`, so release output is unaffected.
+// suites drive a few `import.meta.env.DEV`-only seams in the shell. The shipped
+// bundle is covered first by verify-prod.mjs, which builds NODE_ENV=production
+// and is deliberately not part of the auto-discovered suite list.
 //
 // Usage:
 //   node scripts/verify-all.mjs [--no-build] [--port 4173]
+//
+// --no-build skips both builds (including the production smoke test) and runs
+// the suites against the existing dist/.
 //
 // Exits non-zero if the build, the preview server, or any suite fails.
 import { spawn } from 'node:child_process';
@@ -22,6 +26,7 @@ import process from 'node:process';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SCRIPTS_DIR = path.join(ROOT, 'scripts');
+const PROD_SCRIPT = 'verify-prod.mjs';
 const DEFAULT_PORT = 4173;
 const SERVER_TIMEOUT_MS = 30_000;
 const SCRIPT_TIMEOUT_MS = 180_000;
@@ -215,12 +220,26 @@ function printSummary(results, totalMs) {
 
 async function main() {
   const started = Date.now();
+  const results = [];
   const port = await findFreePort(
     Number.isFinite(requestedPort) && requestedPort > 0 ? requestedPort : DEFAULT_PORT
   );
   appUrl = `http://localhost:${port}`;
 
   if (!noBuild) {
+    // The shipped bundle first: build production, boot it, assert it edits.
+    console.log(`\n▸ ${PROD_SCRIPT} (production bundle)`);
+    const prodResult = await runScript(PROD_SCRIPT);
+    results.push(prodResult);
+    if (!prodResult.ok) {
+      printSummary(results, Date.now() - started);
+      console.error(`\n--- ${PROD_SCRIPT} (tail) ---`);
+      console.error(prodResult.output.trim().split('\n').slice(-30).join('\n'));
+      console.log(`RESULT: FAIL (${PROD_SCRIPT})`);
+      process.exitCode = 1;
+      return;
+    }
+
     const buildCode = await runBuild();
     if (buildCode !== 0) {
       console.error('\nRESULT: FAIL (build failed)');
@@ -266,7 +285,10 @@ async function main() {
 
   const entries = await readdir(SCRIPTS_DIR);
   const scripts = entries
-    .filter((file) => /^verify-.*\.mjs$/.test(file) && file !== 'verify-all.mjs')
+    .filter(
+      (file) =>
+        /^verify-.*\.mjs$/.test(file) && file !== 'verify-all.mjs' && file !== PROD_SCRIPT
+    )
     .sort();
 
   if (scripts.length === 0) {
@@ -276,7 +298,6 @@ async function main() {
     return;
   }
 
-  const results = [];
   for (const file of scripts) {
     if (interrupted) break;
     console.log(`\n▸ ${file}`);

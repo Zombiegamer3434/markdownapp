@@ -6,35 +6,18 @@
 // - two un-awaited selectTab() calls leaving the editor coherent.
 //
 // Run: npm run dev  (in another shell)  then: node scripts/verify-close-guard.mjs
-import { chromium } from 'playwright';
+import { finish, start } from './lib/harness.mjs';
 
-const URL = process.env.APP_URL ?? 'http://localhost:1420';
-const browser = await chromium.launch();
-
-const errors = [];
-const failures = [];
 const dialogs = [];
 
-function check(name, actual, expected) {
-  if (actual === expected) {
-    console.log(`ok - ${name}`);
-  } else {
-    failures.push(`${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
-  }
-}
-
-const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
-page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-page.on('console', (m) => {
-  if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+const { browser, page, errors, failures, check } = await start({
+  viewport: { width: 1100, height: 900 }
 });
 page.on('dialog', async (dialog) => {
   dialogs.push(dialog.message());
   await dialog.accept();
 });
 
-await page.goto(URL, { waitUntil: 'networkidle' });
-await page.waitForSelector('.cm-content', { timeout: 15000 });
 await page.waitForFunction(() => window.__whisperTabs !== undefined, null, { timeout: 15000 });
 
 const api = (fn, arg) => page.evaluate(fn, arg);
@@ -228,8 +211,4 @@ check(
 await page.close();
 await browser.close();
 
-if (errors.length > 0) console.log('errors:', errors);
-if (failures.length > 0) console.log('failures:', failures);
-const pass = failures.length === 0 && errors.length === 0;
-console.log(pass ? 'RESULT: PASS' : 'RESULT: FAIL');
-process.exit(pass ? 0 : 1);
+process.exit(finish({ errors, failures }));

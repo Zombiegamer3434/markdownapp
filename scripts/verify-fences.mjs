@@ -3,32 +3,11 @@
 // - no height/background jump when the caret enters the block
 // - delimiters stay collapsed until the caret is on them
 // Run: npm run dev  (in another shell)  then: node scripts/verify-fences.mjs
-import { chromium } from 'playwright';
+import { finish, loadDoc, start } from './lib/harness.mjs';
 
-const URL = process.env.APP_URL ?? 'http://localhost:1420';
-const browser = await chromium.launch();
-
-const errors = [];
-const failures = [];
-
-const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
-page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-page.on('console', (m) => {
-  if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+const { browser, page, errors, failures, check } = await start({
+  viewport: { width: 1100, height: 900 }
 });
-
-await page.goto(URL, { waitUntil: 'networkidle' });
-await page.waitForSelector('.cm-content', { timeout: 15000 });
-
-function check(name, actual, expected) {
-  if (actual === expected) {
-    console.log(`ok - ${name}`);
-  } else {
-    failures.push(
-      `${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
-    );
-  }
-}
 
 function near(name, actual, expected, tolerance = 1) {
   if (typeof actual === 'number' && Math.abs(actual - expected) <= tolerance) {
@@ -70,10 +49,7 @@ const content = [
   'Prose after the block.'
 ].join('\n');
 
-await page.evaluate(async (c) => {
-  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
-  await window.__whisperTabs.openDoc('fences.md', c);
-}, content);
+await loadDoc(page, 'fences.md', content);
 await page.waitForTimeout(400);
 
 // Park the caret on the trailing prose so the whole block is inactive.
@@ -292,8 +268,4 @@ check('delimiters collapse once the caret leaves', back.fenceCount, 2);
 await page.close();
 await browser.close();
 
-if (errors.length > 0) console.log('errors:', errors);
-if (failures.length > 0) console.log('failures:', failures);
-const pass = failures.length === 0 && errors.length === 0;
-console.log(pass ? 'RESULT: PASS' : 'RESULT: FAIL');
-process.exit(pass ? 0 : 1);
+process.exit(finish({ errors, failures }));

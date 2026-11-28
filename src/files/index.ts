@@ -1,11 +1,19 @@
 /** Public file-system API used by the app shell. */
 
 export { isTauri, tauriInvoke } from './invoke';
+export { appVersion, quitApp, resolveImageSrc } from './app';
 export { openExternalUrl } from './external';
 export { installCloseGuard } from './window';
 export { confirmDiscard, setConfirmOverride } from './confirm';
-export { openMarkdownFile, pickSavePath, saveMarkdownFile, saveMarkdownFileAs } from './dialogs';
-export type { OpenedFile } from './dialogs';
+export {
+  isConflictError,
+  isFileError,
+  openMarkdownFile,
+  pickSavePath,
+  saveMarkdownFile,
+  saveMarkdownFileAs
+} from './dialogs';
+export type { FileError, OpenedFile } from './dialogs';
 export { detectEol, forDisk, forEditor } from './eol';
 export type { Eol } from './eol';
 export { renameMarkdownFile } from './rename';

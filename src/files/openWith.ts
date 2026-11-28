@@ -15,7 +15,11 @@ export async function onOpenPath(handler: (path: string) => void): Promise<() =>
   return listen<string>('open-path', (event) => handler(event.payload));
 }
 
-/** Read a known path (used by OS "open with" / double-click). */
+/** Read a known path (used by OS "open with" / double-click).
+ *
+ * Rejects with the backend's `FileError` (`{ kind, message }`); nothing is
+ * wrapped here so the shell can tell a vanished file from an I/O failure.
+ */
 export async function readMarkdownFile(
   path: string
 ): Promise<{ contents: string; mtime: number }> {

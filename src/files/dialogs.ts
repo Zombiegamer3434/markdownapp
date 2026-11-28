@@ -15,6 +15,35 @@ interface DiskFile {
   mtime: number;
 }
 
+/**
+ * A failed backend file command, serialised by Rust `FileError`.
+ *
+ * Tauri rejects a failed `invoke` with this plain object (never an `Error`):
+ * `{ kind: 'conflict', message }` when the disk moved under us (stale mtime,
+ * vanished file, rename destination already taken) and `{ kind: 'io', ... }`
+ * for any other failure. Callers must branch on `kind`, not on the message.
+ */
+export interface FileError {
+  kind: 'conflict' | 'io';
+  message: string;
+}
+
+/** Narrow an unknown rejection to the backend's structured error. */
+export function isFileError(e: unknown): e is FileError {
+  if (typeof e !== 'object' || e === null) return false;
+  const candidate = e as { kind?: unknown; message?: unknown };
+  return (
+    (candidate.kind === 'conflict' || candidate.kind === 'io') &&
+    typeof candidate.message === 'string'
+  );
+}
+
+/** True when a rejection is a stale-disk conflict rather than an I/O failure. */
+export function isConflictError(e: unknown): boolean {
+  return isFileError(e) && e.kind === 'conflict';
+}
+
+/** Rejects with {@link FileError} when the backend cannot read the file. */
 export async function openMarkdownFile(): Promise<OpenedFile | null> {
   if (!isTauri()) return null;
   const { open } = await import('@tauri-apps/plugin-dialog');
@@ -33,6 +62,9 @@ export async function openMarkdownFile(): Promise<OpenedFile | null> {
  * `expectedMtime` is `null` for a brand-new destination (save-as); otherwise
  * the backend refuses the write when the file changed on disk since it was
  * opened or last saved.
+ *
+ * Rejects with {@link FileError}: a conflict keeps the old contents on disk,
+ * so the tab stays dirty and the caller can offer a re-read or save-as.
  */
 export async function saveMarkdownFile(
   path: string,

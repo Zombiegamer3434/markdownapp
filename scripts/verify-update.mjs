@@ -7,9 +7,9 @@
 //
 // Run: npm run dev  (in another shell)  then: node scripts/verify-update.mjs
 import { readFileSync } from 'node:fs';
-import { chromium } from 'playwright';
 
-const APP_URL = process.env.APP_URL ?? 'http://localhost:1420';
+import { finish, start } from './lib/harness.mjs';
+
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const CURRENT = pkg.version;
 const parts = CURRENT.split('.').map((part) => Number.parseInt(part, 10) || 0);
@@ -20,25 +20,9 @@ const BREW_INSTALLED = { brew: '/opt/homebrew/bin/brew', caskInstalled: true };
 const CASK_MISSING = { brew: '/opt/homebrew/bin/brew', caskInstalled: false };
 const BREW_MISSING = { brew: null, caskInstalled: false };
 
-const browser = await chromium.launch();
-const errors = [];
-const failures = [];
-
-const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
-page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-page.on('console', (m) => {
-  if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+const { browser, page, errors, failures, check } = await start({
+  viewport: { width: 1100, height: 900 }
 });
-
-function check(name, actual, expected) {
-  if (actual === expected) {
-    console.log(`ok - ${name}`);
-  } else {
-    failures.push(
-      `${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
-    );
-  }
-}
 
 async function waitForEditor() {
   await page.waitForSelector('.cm-content', { timeout: 15000 });
@@ -99,7 +83,6 @@ async function sampleDialogOpen({ version = NEWER, brew = BREW_INSTALLED } = {})
   return page.evaluate(() => window.__updateMotion.samples);
 }
 
-await page.goto(APP_URL, { waitUntil: 'networkidle' });
 await waitForEditor();
 
 /* ---- 1. isNewer unit cases ---- */
@@ -293,8 +276,4 @@ check('no page or console errors', errors.length, 0);
 await page.close();
 await browser.close();
 
-if (errors.length > 0) console.log('errors:', errors);
-if (failures.length > 0) console.log('failures:', failures);
-const pass = failures.length === 0 && errors.length === 0;
-console.log(pass ? 'RESULT: PASS' : 'RESULT: FAIL');
-process.exit(pass ? 0 : 1);
+process.exit(finish({ errors, failures }));

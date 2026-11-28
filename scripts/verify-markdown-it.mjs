@@ -4,40 +4,22 @@
 //
 // Image assertions never wait for network loads: the fixture points at
 // octodex.github.com, so only the widget/broken-image handling is checked.
-import { chromium } from 'playwright';
 import { readFileSync } from 'node:fs';
 
-const APP_URL = process.env.APP_URL ?? 'http://localhost:1420';
+import { finish, loadDoc as loadHarnessDoc, start } from './lib/harness.mjs';
+
 const fixture = readFileSync(
   new URL('./fixtures/markdown-it.md', import.meta.url),
   'utf8'
 );
 
-const browser = await chromium.launch();
-const errors = [];
-const failures = [];
 const todos = [];
 
 // Tall enough to keep every fixture row in CodeMirror's viewport; otherwise
 // virtualisation drops rows and assertions pass vacuously.
-const page = await browser.newPage({ viewport: { width: 1200, height: 9000 } });
-page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-page.on('console', (m) => {
-  if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+const { browser, page, errors, failures, check } = await start({
+  viewport: { width: 1200, height: 9000 }
 });
-
-await page.goto(APP_URL, { waitUntil: 'networkidle' });
-await page.waitForSelector('.cm-content', { timeout: 15000 });
-
-function check(name, actual, expected) {
-  if (actual === expected) {
-    console.log(`ok - ${name}`);
-  } else {
-    failures.push(
-      `${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
-    );
-  }
-}
 
 function contains(name, haystack, needle) {
   if (typeof haystack === 'string' && haystack.includes(needle)) {
@@ -48,13 +30,7 @@ function contains(name, haystack, needle) {
 }
 
 async function loadDoc(name, text) {
-  await page.evaluate(
-    async ({ docName, docText }) => {
-      if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
-      await window.__whisperTabs.openDoc(docName, docText);
-    },
-    { docName: name, docText: text }
-  );
+  await loadHarnessDoc(page, name, text);
   await page.waitForTimeout(350);
   await page.click('.cm-content');
   await page.keyboard.press('Control+End');
@@ -580,8 +556,4 @@ await page.close();
 await browser.close();
 
 if (todos.length > 0) console.log(`TODO (not implemented): ${todos.join('; ')}`);
-if (errors.length > 0) console.log('errors:', errors);
-if (failures.length > 0) console.log('failures:', failures);
-const pass = failures.length === 0 && errors.length === 0;
-console.log(pass ? 'RESULT: PASS' : 'RESULT: FAIL');
-process.exit(pass ? 0 : 1);
+process.exit(finish({ errors, failures }));

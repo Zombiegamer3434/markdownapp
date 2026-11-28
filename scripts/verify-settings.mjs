@@ -1,28 +1,10 @@
 // Headless regression check for the settings panel, font picker and theme.
 // Run: npm run dev  (in another shell)  then: node scripts/verify-settings.mjs
-import { chromium } from 'playwright';
+import { finish, loadDoc, start } from './lib/harness.mjs';
 
-const URL = process.env.APP_URL ?? 'http://localhost:1420';
-const browser = await chromium.launch();
-
-const errors = [];
-const failures = [];
-
-const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
-page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-page.on('console', (m) => {
-  if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+const { browser, page, errors, failures, check } = await start({
+  viewport: { width: 1100, height: 900 }
 });
-
-function check(name, actual, expected) {
-  if (actual === expected) {
-    console.log(`ok - ${name}`);
-  } else {
-    failures.push(
-      `${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
-    );
-  }
-}
 
 const FIXTURE = [
   '# Heading one',
@@ -43,10 +25,7 @@ async function waitForEditor() {
 
 /** Load a known document and park the caret at the end (preview state). */
 async function loadFixture() {
-  await page.evaluate(async (content) => {
-    if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
-    await window.__whisperTabs.openDoc('settings.md', content);
-  }, FIXTURE);
+  await loadDoc(page, 'settings.md', FIXTURE);
   await page.waitForTimeout(300);
   await page.click('.cm-content');
   await page.keyboard.press('Control+End');
@@ -118,7 +97,6 @@ const MENLO = 'Menlo, Monaco, "DejaVu Sans Mono", monospace';
 const DARK_BG = 'rgb(30, 30, 30)';
 const LIGHT_BG = 'rgb(255, 255, 255)';
 
-await page.goto(URL, { waitUntil: 'networkidle' });
 await waitForEditor();
 await loadFixture();
 
@@ -351,8 +329,4 @@ check('no page or console errors', errors.length, 0);
 await page.close();
 await browser.close();
 
-if (errors.length > 0) console.log('errors:', errors);
-if (failures.length > 0) console.log('failures:', failures);
-const pass = failures.length === 0 && errors.length === 0;
-console.log(pass ? 'RESULT: PASS' : 'RESULT: FAIL');
-process.exit(pass ? 0 : 1);
+process.exit(finish({ errors, failures }));

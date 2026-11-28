@@ -1,23 +1,14 @@
 // Headless regression check for smooth caret blinking.
 // Run: npm run dev  (in another shell)  then: node scripts/verify-blink.mjs
-import { chromium } from 'playwright';
+import { start } from './lib/harness.mjs';
 
-const URL = process.env.APP_URL ?? 'http://localhost:1420';
 const SAMPLE_MS = 2200;
 const SAMPLE_EVERY_MS = 100;
 
-const browser = await chromium.launch();
-
 async function inspect() {
-  const errors = [];
-  const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });
-  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-  page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+  const { browser, page, errors } = await start({
+    viewport: { width: 1000, height: 800 }
   });
-
-  await page.goto(URL, { waitUntil: 'networkidle' });
-  await page.waitForSelector('.cm-content', { timeout: 15000 });
   await page.waitForSelector('.cm-smooth-cursor-layer .cm-cursor', { timeout: 15000 });
 
   // Focus and type a character: this resets the post-move solid pause, so the
@@ -51,6 +42,7 @@ async function inspect() {
   );
 
   await page.close();
+  await browser.close();
   return { ...result, errors };
 }
 
@@ -73,5 +65,4 @@ if (!pass) {
   console.log('errors:', r.errors);
 }
 console.log(pass ? 'RESULT: PASS' : 'RESULT: FAIL');
-await browser.close();
 process.exit(pass ? 0 : 1);

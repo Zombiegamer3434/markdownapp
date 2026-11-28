@@ -1,6 +1,6 @@
 # Whisper — feature backlog
 
-Status as of v0.3.4 (shipped).
+Status as of v0.3.5 (shipped).
 Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 ## Already working
@@ -57,6 +57,10 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 - [x] App icon: "B · Upstroke" — warm paper tile with the fading `w` (`src-tauri/icons/whisper-icon.svg`, full platform set generated with `tauri icon`)
 - [x] Headless regression suite: cursor, blink, format, tabs, tables, inline, fences, links, find, close guard, lists, tasks, settings
 - [x] `npm run check`, `npm run build`, `cargo check`, `cargo test` clean
+- [x] Unit tests (Vitest) for pure modules; shared Playwright harness
+- [x] FileBackend + documents.ts: shell no longer touches Tauri APIs directly
+- [x] Rename cannot clobber, saves preserve permissions/symlinks, typed conflict errors
+- [x] Release gated on verification; signature checks; notarization-ready scripts
 - [x] CI on push/PR; `npm run verify` boots its own preview server and runs all suites
 - [x] Restrictive CSP (prod + dev), unused fs plugin removed, version-consistency check in CI/release
 - [x] Release workflow: conditional Developer ID signing + notarization/staple for app and DMG, signature verification, accurate install notes
@@ -64,7 +68,7 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 ## Next
 
 - [ ] Outline sidebar with heading jump (`sidebarVisible` store exists, unused)
-- [ ] Per-tab undo history (currently reset on tab switch)
+- [ ] Per-tab undo history (currently reset on tab switch) — note: an external audit assumed this was already done; it is not
 
 ## Typography and appearance
 

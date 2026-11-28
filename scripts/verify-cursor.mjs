@@ -4,10 +4,7 @@
 // Beyond "some animation happened", this asserts the overlay caret's real
 // bounding box tracks the document: ArrowDown must move it down by roughly one
 // line (and into the new active line's box), ArrowUp must bring it back.
-import { chromium } from 'playwright';
-
-const URL = process.env.APP_URL ?? 'http://localhost:1420';
-const browser = await chromium.launch();
+import { loadDoc, start } from './lib/harness.mjs';
 
 const FIXTURE = [
   'alpha line',
@@ -35,23 +32,15 @@ const readGeometry = (page) =>
   });
 
 async function inspect(colorScheme) {
-  const errors = [];
-  const page = await browser.newPage({ viewport: { width: 1000, height: 800 }, colorScheme });
-  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-  page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+  const { browser, page, errors } = await start({
+    viewport: { width: 1000, height: 800 },
+    colorScheme
   });
-
-  await page.goto(URL, { waitUntil: 'networkidle' });
-  await page.waitForSelector('.cm-content', { timeout: 15000 });
   await page.waitForSelector('.cm-smooth-cursor-layer .cm-cursor', { timeout: 15000 });
 
   // Load through the tab API: a multi-line fixture is required to measure
   // vertical tracking at all.
-  await page.evaluate(async (content) => {
-    if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
-    await window.__whisperTabs.openDoc('cursor.md', content);
-  }, FIXTURE);
+  await loadDoc(page, 'cursor.md', FIXTURE);
   await page.waitForTimeout(300);
 
   const state = await page.evaluate(() => {
@@ -114,6 +103,7 @@ async function inspect(colorScheme) {
   const back = await readGeometry(page);
 
   await page.close();
+  await browser.close();
   return {
     colorScheme,
     ...state,
@@ -171,5 +161,4 @@ if (!pass) {
   console.log('dark errors:', dark.errors);
 }
 console.log(pass ? 'RESULT: PASS' : 'RESULT: FAIL');
-await browser.close();
 process.exit(pass ? 0 : 1);

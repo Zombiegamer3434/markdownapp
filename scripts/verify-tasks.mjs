@@ -6,32 +6,11 @@
 // - the tick is white, thick, asymmetric (1.7x arms) and centred in the box,
 //   in both the light and the dark theme, on a more vibrant accent
 // Run: npm run dev  (in another shell)  then: node scripts/verify-tasks.mjs
-import { chromium } from 'playwright';
+import { finish, loadDoc, start } from './lib/harness.mjs';
 
-const URL = process.env.APP_URL ?? 'http://localhost:1420';
-const browser = await chromium.launch();
-
-const errors = [];
-const failures = [];
-
-const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
-page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-page.on('console', (m) => {
-  if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+const { browser, page, errors, failures, check } = await start({
+  viewport: { width: 1100, height: 900 }
 });
-
-await page.goto(URL, { waitUntil: 'networkidle' });
-await page.waitForSelector('.cm-content', { timeout: 15000 });
-
-function check(name, actual, expected) {
-  if (actual === expected) {
-    console.log(`ok - ${name}`);
-  } else {
-    failures.push(
-      `${name}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`
-    );
-  }
-}
 
 function px(value) {
   const n = Number.parseFloat(value);
@@ -94,10 +73,7 @@ function contrastRatio(a, b) {
 
 const content = '- [ ] alpha\n- [x] beta\n- [ ] gamma\n- bullet\n1. numbered\n\ntail';
 
-await page.evaluate(async (text) => {
-  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
-  await window.__whisperTabs.openDoc('tasks.md', text);
-}, content);
+await loadDoc(page, 'tasks.md', content);
 await page.waitForTimeout(400);
 
 // Park the caret on the final line so every list row is preview state.
@@ -542,8 +518,4 @@ check(
 await page.close();
 await browser.close();
 
-if (errors.length > 0) console.log('errors:', errors);
-if (failures.length > 0) console.log('failures:', failures);
-const pass = failures.length === 0 && errors.length === 0;
-console.log(pass ? 'RESULT: PASS' : 'RESULT: FAIL');
-process.exit(pass ? 0 : 1);
+process.exit(finish({ errors, failures }));
