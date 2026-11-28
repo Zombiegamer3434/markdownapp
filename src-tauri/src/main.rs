@@ -2,8 +2,9 @@
 //!
 //! Responsibilities:
 //! - native File / Edit / View menus. Menu picks are forwarded to the
-//!   frontend as `menu-open`, `menu-save`, `menu-save-as`, `menu-reload`
-//!   events so the UI can drive open/save dialogs.
+//!   frontend as `menu-open`, `menu-save`, `menu-save-as`, `menu-zoom-in`,
+//!   `menu-zoom-out`, `menu-zoom-reset` and `menu-reload` events so the UI can
+//!   drive open/save dialogs and zoom.
 //! - `open_file` / `save_file` commands. These use plain `std::fs` I/O, so
 //!   they work with any user-picked path (no fs-plugin scope needed) and
 //!   are cheap enough to call from an autosave loop.

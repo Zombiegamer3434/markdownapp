@@ -38,6 +38,13 @@ export interface SmoothCursorOptions {
    */
   blinkPauseMs?: number;
   /**
+   * Blink style: `"smooth"` eases opacity in/out (~1.2s sine-like period),
+   * `"hard"` is the classic 1s `steps(1)` on/off, `"off"` keeps the caret
+   * permanently solid. Reduced-motion forces a solid caret regardless.
+   * Default `"smooth"`.
+   */
+  blinkMode?: "smooth" | "hard" | "off";
+  /**
    * A vertical jump larger than this many lines teleports instead of gliding
    * (e.g. click far away, go-to-line, big paste). Default `3`.
    */
@@ -50,6 +57,7 @@ export interface SmoothCursorOptions {
 export const SMOOTH_CURSOR_DEFAULTS = {
   durationMs: 120,
   blinkPauseMs: 500,
+  blinkMode: "smooth",
   teleportLines: 3,
   cursorClass: "",
 } as const;
@@ -116,6 +124,7 @@ export function smoothCursor(options: SmoothCursorOptions = {}): Extension {
     0,
     Math.round(options.teleportLines ?? SMOOTH_CURSOR_DEFAULTS.teleportLines),
   );
+  const blinkMode = options.blinkMode ?? SMOOTH_CURSOR_DEFAULTS.blinkMode;
   const extraClass = options.cursorClass ?? SMOOTH_CURSOR_DEFAULTS.cursorClass;
 
   class SmoothCursorView {
@@ -163,6 +172,9 @@ export function smoothCursor(options: SmoothCursorOptions = {}): Extension {
 
       this.layer = document.createElement("div");
       this.layer.className = "cm-smooth-cursor-layer";
+      // CSS keys the blink animation off this attribute so the mode can change
+      // without touching every caret element.
+      this.layer.dataset.blink = blinkMode;
       this.layer.setAttribute("aria-hidden", "true");
       this.scroller.appendChild(this.layer);
 

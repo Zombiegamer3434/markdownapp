@@ -16,13 +16,30 @@
   import { EditorSelection } from '@codemirror/state';
   import Titlebar from './app/Titlebar.svelte';
   import Statusbar from './app/Statusbar.svelte';
-  import { activePath, charCount, dirty, displayName, focusMode, wordCount } from './app/stores';
+  import {
+    activePath,
+    charCount,
+    dirty,
+    displayName,
+    focusMode,
+    wordCount,
+    zoomHint,
+    zoomLevel
+  } from './app/stores';
+  import { get as getSettings, subscribe as subscribeSettings, type UiSettings } from './settings/store';
+  import { applyZoom, handleZoomWheel, resetZoom, zoomIn, zoomOut } from './settings/zoom';
+  import {
+    installShortcuts,
+    type ShortcutAction,
+    type ShortcutHandlers
+  } from './app/shortcuts';
 
   let editorEl: HTMLDivElement;
   let view: EditorView | undefined;
   let inTauri = false;
   let unlistens: Array<() => void> = [];
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let zoomHintTimer: ReturnType<typeof setTimeout> | undefined;
 
   $: if (typeof document !== 'undefined') document.title = $displayName;
 
@@ -107,8 +124,53 @@
     }
   }
 
+  /** Reflect persisted UI settings into the document + shell stores. */
+  function applySettings(settings: UiSettings): void {
+    applyZoom(settings.zoom);
+    zoomLevel.set(settings.zoom);
+    if (typeof document !== 'undefined') document.documentElement.dataset.theme = settings.theme;
+  }
+
+  /** Brief statusbar readout; every zoom path funnels through here. */
+  function announceZoom(): void {
+    zoomHint.set(`${Math.round(getSettings().zoom * 100)}%`);
+    if (zoomHintTimer) clearTimeout(zoomHintTimer);
+    zoomHintTimer = setTimeout(() => zoomHint.set(null), 1200);
+  }
+
+  const actions: ShortcutHandlers = {
+    open: () => void handleOpen(),
+    save: () => void handleSave(),
+    'save-as': () => void handleSaveAs(),
+    find: () => console.debug('[shortcuts] Find is not implemented yet'),
+    'zoom-in': () => {
+      zoomIn();
+      announceZoom();
+    },
+    'zoom-out': () => {
+      zoomOut();
+      announceZoom();
+    },
+    'zoom-reset': () => {
+      resetZoom();
+      announceZoom();
+    }
+  };
+
+  /** Native menu ids share the shortcut action ids, so there is one code path. */
+  const menuBindings: ReadonlyArray<readonly [string, ShortcutAction]> = [
+    ['menu-open', 'open'],
+    ['menu-save', 'save'],
+    ['menu-save-as', 'save-as'],
+    ['menu-zoom-in', 'zoom-in'],
+    ['menu-zoom-out', 'zoom-out'],
+    ['menu-zoom-reset', 'zoom-reset']
+  ];
+
   onMount(() => {
     inTauri = isTauri();
+    const unsubscribeSettings = subscribeSettings(applySettings);
+
     view = createEditor(editorEl, {
       initialDoc: defaultContent,
       resolveImage,
@@ -122,10 +184,11 @@
     view.focus();
 
     (async () => {
+      const menuUnlistens = await Promise.all(
+        menuBindings.map(([event, action]) => onMenuEvent(event, () => actions[action]()))
+      );
       unlistens = [
-        await onMenuEvent('menu-open', () => void handleOpen()),
-        await onMenuEvent('menu-save', () => void handleSave()),
-        await onMenuEvent('menu-save-as', () => void handleSaveAs()),
+        ...menuUnlistens,
         await onMenuEvent('menu-reload', () => location.reload()),
         await onOpenPath((path) => void openPath(path))
       ];
@@ -136,24 +199,24 @@
       if (pending) await openPath(pending);
     })();
 
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'o') {
-        e.preventDefault();
-        void handleOpen();
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        if (e.shiftKey) void handleSaveAs();
-        else void handleSave();
-      }
-    };
-    window.addEventListener('keydown', onKey);
+    const uninstallShortcuts = installShortcuts(actions);
 
-    return () => window.removeEventListener('keydown', onKey);
+    // Ctrl/Meta + wheel and WebKit pinch (wheel with ctrlKey) over the editor.
+    const onWheel = (event: WheelEvent): void => {
+      if (handleZoomWheel(event)) announceZoom();
+    };
+    editorEl.addEventListener('wheel', onWheel, { passive: false });
+
+    return () => {
+      unsubscribeSettings();
+      uninstallShortcuts();
+      editorEl.removeEventListener('wheel', onWheel);
+    };
   });
 
   onDestroy(() => {
     if (saveTimer) clearTimeout(saveTimer);
+    if (zoomHintTimer) clearTimeout(zoomHintTimer);
     unlistens.forEach((fn) => fn());
     view?.destroy();
     view = undefined;

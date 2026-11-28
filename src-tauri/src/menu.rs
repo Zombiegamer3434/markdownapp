@@ -53,6 +53,30 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
                 "View",
                 true,
                 &[
+                    // muda parses accelerators as physical key codes, so the
+                    // logical "Plus" name is unsupported; "=" is the key macOS
+                    // reports for the zoom-in gesture (⌘= / ⌘+).
+                    &MenuItem::with_id(
+                        app,
+                        "zoom-in",
+                        "Zoom In",
+                        true,
+                        Some("CmdOrCtrl+="),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        "zoom-out",
+                        "Zoom Out",
+                        true,
+                        Some("CmdOrCtrl+-"),
+                    )?,
+                    &MenuItem::with_id(
+                        app,
+                        "zoom-reset",
+                        "Actual Size",
+                        true,
+                        Some("CmdOrCtrl+0"),
+                    )?,
                     &MenuItem::with_id(
                         app,
                         "reload",
@@ -75,6 +99,9 @@ pub fn handle_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
         "open" => Some("menu-open"),
         "save" => Some("menu-save"),
         "save-as" => Some("menu-save-as"),
+        "zoom-in" => Some("menu-zoom-in"),
+        "zoom-out" => Some("menu-zoom-out"),
+        "zoom-reset" => Some("menu-zoom-reset"),
         "reload" => Some("menu-reload"),
         _ => None,
     };

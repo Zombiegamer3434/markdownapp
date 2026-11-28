@@ -6,7 +6,9 @@
  * NOTE on transitions: `transform` is written every animation frame by the
  * rAF lerp in smoothCursor.ts, so it intentionally has NO CSS transition here
  * (a transform transition would fight the rAF loop and double the glide time).
- * Opacity is CSS-owned: fades on focus/blur and blinks via `cm-blink` keyframes.
+ * Opacity is CSS-owned: fades on focus/blur and blinks via the keyframes below.
+ * The blink style is selected by `data-blink` on the overlay layer, which the
+ * plugin sets from `blinkMode` ("smooth" | "hard" | "off").
  */
 
 .cm-smooth-cursor-layer {
@@ -23,7 +25,8 @@
   display: none !important;
 }
 
-/* Native-macOS-like insertion point: 2px, square, solid, hard blink.
+/* Native-macOS-like insertion point: 2px, square, solid, color from
+ * `--smooth-cursor-color`.
  *
  * `display: block` is REQUIRED: CodeMirror's base theme declares
  * `.cm-cursor { display: none }` and only re-shows cursors inside
@@ -46,16 +49,45 @@
   opacity: 1;
   will-change: transform;
   transition: opacity 150ms ease-in-out;
+}
+
+/* smooth (default): opacity eased in/out over a 1.2s period. Keeping each
+ * keyframe segment at `ease-in-out` makes the fade sine-like rather than
+ * linear, so the caret never appears to "pop". */
+.cm-smooth-cursor-layer[data-blink="smooth"] .cm-cursor {
+  animation: cm-blink-smooth 1.2s ease-in-out infinite;
+}
+
+/* hard: classic macOS-style 1s on/off cut. */
+.cm-smooth-cursor-layer[data-blink="hard"] .cm-cursor {
   animation: cm-blink 1s steps(1, end) infinite;
 }
 
-/* Applied by smoothCursor.ts for ~400ms after every move: solid, no blink. */
-.cm-smooth-cursor-layer .cm-cursor.cm-blink-paused {
+/* off: permanently solid caret. */
+.cm-smooth-cursor-layer[data-blink="off"] .cm-cursor {
   animation: none;
   opacity: 1;
 }
 
-/* ~530ms on / ~530ms off, hard cut — macOS cadence. */
+/* Applied by smoothCursor.ts for ~500ms after every move: solid, no blink.
+ * Higher specificity than the mode rules above so it wins in every mode. */
+.cm-smooth-cursor-layer[data-blink] .cm-cursor.cm-blink-paused {
+  animation: none;
+  opacity: 1;
+}
+
+/* ~600ms fade each way — sine-like smooth blink. */
+@keyframes cm-blink-smooth {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+/* ~500ms on / ~500ms off, hard cut — macOS cadence. */
 @keyframes cm-blink {
   0%,
   100% {
@@ -66,8 +98,10 @@
   }
 }
 
+/* Reduced motion always forces a static, fully visible caret, no matter which
+ * blink mode was requested. Declared last so it overrides the mode rules. */
 @media (prefers-reduced-motion: reduce) {
-  .cm-smooth-cursor-layer .cm-cursor {
+  .cm-smooth-cursor-layer[data-blink] .cm-cursor {
     animation: none;
     transition: none;
     opacity: 1; /* static, always visible */

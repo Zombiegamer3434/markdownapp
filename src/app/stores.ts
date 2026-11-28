@@ -6,7 +6,10 @@ import { derived, writable } from 'svelte/store';
 export const openFiles = writable<string[]>([]);
 export const activePath = writable<string | null>(null);
 export const dirty = writable(false);
+/** Mirrors the persisted zoom factor so shell widgets can react to it. */
 export const zoomLevel = writable(1);
+/** Transient statusbar readout ("120%"); null while hidden. */
+export const zoomHint = writable<string | null>(null);
 export const sidebarVisible = writable(false);
 
 /** Titlebar focus mode (dims every line except the active one). */

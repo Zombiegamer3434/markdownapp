@@ -109,3 +109,12 @@
   padding-left: 12px !important;
   margin-left: -15px;
 }
+
+/* ---- Zoom ---- */
+/* Values are set on documentElement by src/settings/zoom.ts. This rule is
+   appended so it wins over the base `.cm-editor` font-size above. */
+.cm-editor {
+  font-size: var(--editor-font-size, 16px);
+  line-height: var(--editor-line-height, 1.75);
+}
+

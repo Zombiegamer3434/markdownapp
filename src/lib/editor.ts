@@ -15,9 +15,10 @@ import {
   HighlightStyle
 } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
-import { smoothCursor } from './smoothCursor';
+import { smoothCursor } from '../editor/cursor/smoothCursor';
+import { formatKeymap } from '../editor/extensions/format';
 import { livePreview, type LiveRenderOptions } from '../editor/livePreview';
-import './smoothCursor.css';
+import '../editor/cursor/caret.css';
 
 export const defaultContent = `# Welcome
 
@@ -91,6 +92,7 @@ export function createEditor(
   const state = EditorState.create({
     doc: initialDoc,
     extensions: [
+      formatKeymap,
       keymap.of([...defaultKeymap, ...historyKeymap]),
       history(),
       drawSelection(),
