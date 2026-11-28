@@ -33,7 +33,8 @@ export interface SmoothCursorOptions {
   durationMs?: number;
   /**
    * How long (ms) the caret stays solid after moving before blinking resumes.
-   * Default `400`.
+   * macOS holds the insertion point steady while typing and resumes ~500ms
+   * after the last edit. Default `500`.
    */
   blinkPauseMs?: number;
   /**
@@ -48,7 +49,7 @@ export interface SmoothCursorOptions {
 /** Defaults + the tunable constants. Keep `smoothCursor.css` in sync (2px width). */
 export const SMOOTH_CURSOR_DEFAULTS = {
   durationMs: 120,
-  blinkPauseMs: 400,
+  blinkPauseMs: 500,
   teleportLines: 3,
   cursorClass: "",
 } as const;
@@ -306,7 +307,9 @@ export function smoothCursor(options: SmoothCursorOptions = {}): Extension {
         cursor.visible = true;
         cursor.el.style.opacity = "";
 
-        if (forceSnap || this.animationDisabled() || jumped || !wasVisible) {
+        // Never glide while an IME is composing: the caret must track the
+        // candidate window exactly, lag reads as broken input.
+        if (forceSnap || view.composing || this.animationDisabled() || jumped || !wasVisible) {
           cursor.current = { ...target };
           this.render(cursor);
         } else if (moved) {

@@ -192,6 +192,11 @@ function activeLineNumbers(state: EditorState): Set<number> {
   return active;
 }
 
+/** Cheap identity for "which lines are active", to skip needless rebuilds. */
+function activeLinesKey(state: EditorState): string {
+  return [...activeLineNumbers(state)].join(',');
+}
+
 function findImageSource(raw: string): string {
   // Drop an optional `"title"` / `'title'` suffix.
   return raw.trim().replace(/[ \t]+(?:"[^"]*"|'[^']*')[ \t]*$/, '').trim();
@@ -445,15 +450,24 @@ export function livePreview(options: LiveRenderOptions = {}): Extension {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
+      private activeKey: string;
       constructor(view: EditorView) {
+        this.activeKey = activeLinesKey(view.state);
         this.decorations = buildLiveDecorations(view.state, resolveImage);
       }
       update(update: ViewUpdate): void {
-        if (
-          update.docChanged ||
-          update.selectionSet ||
-          update.viewportChanged
-        ) {
+        if (update.docChanged) {
+          this.activeKey = activeLinesKey(update.state);
+          this.decorations = buildLiveDecorations(update.state, resolveImage);
+          return;
+        }
+        // Cursor moves inside the same line(s) produce identical decorations.
+        // Rebuilding the whole document on every arrow key is the main source
+        // of jank on large files, so only rebuild when the active set changes.
+        if (update.selectionSet || update.viewportChanged) {
+          const key = activeLinesKey(update.state);
+          if (key === this.activeKey) return;
+          this.activeKey = key;
           this.decorations = buildLiveDecorations(update.state, resolveImage);
         }
       }

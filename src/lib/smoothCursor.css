@@ -46,7 +46,7 @@
   opacity: 1;
   will-change: transform;
   transition: opacity 150ms ease-in-out;
-  animation: cm-blink 1.06s steps(1, end) infinite;
+  animation: cm-blink 1s steps(1, end) infinite;
 }
 
 /* Applied by smoothCursor.ts for ~400ms after every move: solid, no blink. */

@@ -44,7 +44,7 @@ new EditorView({
    converted to scroller-content coords, so the caret stays glued while
    scrolling with no extra listeners.
 4. **Blink pause** — after every move the plugin adds `.cm-blink-paused`
-   (solid, `animation: none`) and removes it after `blinkPauseMs` (400ms),
+   (solid, `animation: none`) and removes it after `blinkPauseMs` (500ms),
    so typing never strobes.
 5. **Teleport** — jumps of more than `teleportLines` (3) lines snap instantly
    instead of gliding (far click, go-to-line, big paste). Reappearing carets
@@ -58,7 +58,7 @@ new EditorView({
 | Knob | Default | Where | Notes |
 | ---- | ------- | ----- | ----- |
 | `durationMs` | `120` | `smoothCursor({ durationMs })` | Glide time. 80–140 feels snappy; `0` disables. |
-| `blinkPauseMs` | `400` | `smoothCursor({ blinkPauseMs })` | Solid hold after moves. `0` disables the pause. |
+| `blinkPauseMs` | `500` | `smoothCursor({ blinkPauseMs })` | Solid hold after moves. `0` disables the pause. |
 | `teleportLines` | `3` | `smoothCursor({ teleportLines })` | Larger vertical jumps snap. |
 | `cursorClass` | `""` | `smoothCursor({ cursorClass })` | Extra class per caret for theming. |
 | caret width / radius | `2px` / `1px` | `smoothCursor.css` | Keep the TS comment in sync if changed. |
