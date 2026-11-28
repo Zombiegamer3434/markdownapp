@@ -11,7 +11,7 @@
 
 import { type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
-import { LINK_RE } from '../livePreview/context';
+import { LINK_RE, linkDestination } from '../livePreview/context';
 
 /** Opening strategy is injected so this module never imports Tauri/app code. */
 export interface LinkClickOptions {
@@ -29,16 +29,14 @@ function linkUrlAt(view: EditorView, pos: number): string | null {
 
   for (const match of line.text.matchAll(LINK_RE)) {
     const start = match.index ?? 0;
-    const closeBracket = match[0].indexOf(']');
-    if (closeBracket < 0) continue;
 
     // Label span excludes the brackets; the click must land inside it.
     const labelStart = start + 1;
-    const labelEnd = start + closeBracket;
+    const labelEnd = labelStart + match[1].length;
     if (offset < labelStart || offset > labelEnd) continue;
 
-    // `[label](url)` -> url between `](` and the trailing `)`.
-    return match[0].slice(closeBracket + 2, match[0].length - 1).trim();
+    // `[label](url "title")` -> only the destination; a title is never a URL.
+    return linkDestination(match[2]);
   }
   return null;
 }

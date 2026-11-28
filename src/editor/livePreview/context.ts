@@ -129,15 +129,34 @@ export function activeLinesKey(state: EditorState): string {
   return [...activeLineNumbers(state)].join(',');
 }
 
-export function findImageSource(raw: string): string {
+/**
+ * Destination part of a raw `(...)` source: the text between the parentheses,
+ * unwrapped from `<...>` and stripped of a trailing `"title"`, `'title'` or
+ * `(title)`.
+ *
+ * Titles are only removed when whitespace separates them from the destination,
+ * so a URL that itself ends in parentheses (`Foo_(bar)`) survives. Escapes are
+ * left in place for the consumer to interpret.
+ */
+export function linkDestination(raw: string): string {
   const trimmed = raw.trim();
-  // An angle-bracketed destination may contain spaces and is taken verbatim.
+  // An angle-bracketed destination may contain spaces and is taken verbatim;
+  // any title after the closing `>` is not part of it.
   if (trimmed.startsWith('<')) {
     const close = trimmed.indexOf('>');
-    return close > 1 ? trimmed.slice(1, close) : trimmed;
+    return close > 0 ? trimmed.slice(1, close) : trimmed;
   }
-  // Drop an optional `"title"` / `'title'` suffix.
-  return trimmed.replace(/[ \t]+(?:"[^"]*"|'[^']*')[ \t]*$/, '').trim();
+  return trimmed
+    .replace(
+      /[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\([^()]*\))[ \t]*$/,
+      ''
+    )
+    .trim();
+}
+
+/** Map a markdown image src (often a relative path) to the bare destination. */
+export function findImageSource(raw: string): string {
+  return linkDestination(raw);
 }
 
 export function overlapsClaimed(

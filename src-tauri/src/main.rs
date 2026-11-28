@@ -12,9 +12,13 @@
 //!   actions as the keyboard shortcuts. Items with native OS roles (undo,
 //!   cut/paste, minimize, fullscreen, hide, …) are handled by the webview and
 //!   need no forwarding.
-//! - `open_file` / `save_file` / `quit_app` commands. The file commands use
-//!   plain `std::fs` I/O, so they work with any user-picked path (no fs-plugin
-//!   scope needed) and are cheap enough to call from an autosave loop.
+//! - `open_file` / `save_file` / `rename_file` / `quit_app` commands. The file
+//!   commands use plain `std::fs` I/O, so they work with any user-picked path
+//!   (no fs-plugin scope needed) and are cheap enough to call from an autosave
+//!   loop. `open_file` returns `{ contents, mtime }`; `save_file` takes an
+//!   optional expected mtime, refuses to overwrite a file that changed on
+//!   disk, writes through a sibling temp file + rename, and returns the new
+//!   mtime.
 //!
 //! Quitting is deliberately driven by the UI: a menu pick or a bare
 //! `ExitRequested` becomes `menu-quit` / `quit-requested`, the frontend flushes
@@ -24,7 +28,7 @@
 //! - [`menu`]     native menus + menu event forwarding
 //! - [`open`]     OS-opened paths (`RunEvent::Opened` + Win/Linux argv fallback)
 //! - [`state`]    cold-start pending file + `take_pending_file`
-//! - [`commands`] `open_file` / `save_file` / `quit_app`
+//! - [`commands`] `open_file` / `save_file` / `rename_file` / `quit_app`
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -44,6 +48,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::file::open_file,
             commands::file::save_file,
+            commands::file::rename_file,
             commands::app::quit_app,
             state::take_pending_file
         ])

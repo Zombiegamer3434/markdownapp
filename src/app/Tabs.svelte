@@ -1,28 +1,107 @@
 <script lang="ts">
-  import { createEventDispatcher } from 'svelte';
-  import { activeIndex, openDocs } from './stores';
+  import { createEventDispatcher, tick } from 'svelte';
+  import { activeIndex, openDocs, type Doc } from './stores';
 
-  const dispatch = createEventDispatcher<{ activate: number; close: number; 'new-tab': null }>();
+  const dispatch = createEventDispatcher<{
+    activate: number;
+    close: number;
+    'new-tab': null;
+    rename: { index: number; name: string };
+  }>();
+
+  /** Tab being renamed; null while every label is read-only. */
+  let renamingId: number | null = null;
+  let draft = '';
+  let renameInput: HTMLInputElement | undefined;
+  /**
+   * A press that starts while the input is open ends the edit via blur instead
+   * of switching tabs; the click that follows must not activate anything.
+   */
+  let swallowNextActivate = false;
 
   function activate(index: number): void {
+    if (swallowNextActivate) {
+      swallowNextActivate = false;
+      return;
+    }
     dispatch('activate', index);
+  }
+
+  async function startRename(doc: Doc, event?: Event): Promise<void> {
+    event?.preventDefault();
+    event?.stopPropagation();
+    renamingId = doc.id;
+    draft = doc.name;
+    await tick();
+    renameInput?.focus();
+    renameInput?.select();
+  }
+
+  function endRename(): void {
+    renamingId = null;
+    draft = '';
+  }
+
+  function commitRename(): void {
+    if (renamingId === null) return;
+    const index = $openDocs.findIndex((doc) => doc.id === renamingId);
+    const name = draft;
+    // Clear first: removing the input can itself fire a blur, which must not
+    // dispatch a second rename.
+    endRename();
+    if (index >= 0) dispatch('rename', { index, name });
+  }
+
+  function onRenameKey(event: KeyboardEvent): void {
+    // Space and Enter belong to the input; bubbling them would activate the
+    // tab and steal focus from the editor behind the rename.
+    event.stopPropagation();
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commitRename();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      endRename();
+    }
+  }
+
+  function onTabsPointerDown(): void {
+    // Every click is preceded by its own press, so a fresh press also clears a
+    // stale suppression left by a press that never produced a click.
+    swallowNextActivate = renamingId !== null;
   }
 
   function closeTab(event: MouseEvent, index: number): void {
     event.stopPropagation();
+    swallowNextActivate = false;
     dispatch('close', index);
   }
 
   function middleClick(event: MouseEvent, index: number): void {
     if (event.button !== 1) return;
     event.preventDefault();
+    swallowNextActivate = false;
     dispatch('close', index);
   }
 
-  function onKey(event: KeyboardEvent, index: number): void {
+  function onKey(event: KeyboardEvent, doc: Doc, index: number): void {
+    if (event.key === 'F2') {
+      event.preventDefault();
+      void startRename(doc, event);
+      return;
+    }
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
     activate(index);
+  }
+
+  function onDoubleClick(event: MouseEvent, doc: Doc): void {
+    // The close button sits inside the label's row; a double-click there is a
+    // close, never a rename. A second double-click while editing must not throw
+    // away the draft.
+    if (renamingId === doc.id) return;
+    if ((event.target as HTMLElement).closest('.tab-close')) return;
+    void startRename(doc, event);
   }
 </script>
 
@@ -43,9 +122,27 @@
         title={doc.path ?? doc.name}
         on:click={() => activate(index)}
         on:auxclick={(event) => middleClick(event, index)}
-        on:keydown={(event) => onKey(event, index)}
+        on:keydown={(event) => onKey(event, doc, index)}
+        on:dblclick={(event) => onDoubleClick(event, doc)}
+        on:pointerdown={onTabsPointerDown}
       >
-        <span class="tab-name">{doc.name}</span>
+        {#if renamingId === doc.id}
+          <input
+            class="tab-rename"
+            bind:this={renameInput}
+            bind:value={draft}
+            type="text"
+            spellcheck="false"
+            aria-label={`Rename ${doc.name}`}
+            on:keydown={onRenameKey}
+            on:blur={commitRename}
+            on:pointerdown|stopPropagation
+            on:click|stopPropagation
+            on:dblclick|stopPropagation
+          />
+        {:else}
+          <span class="tab-name">{doc.name}</span>
+        {/if}
         {#if doc.dirty}
           <span class="tab-dirty" title="Unsaved changes" aria-label="Unsaved changes"></span>
         {/if}
@@ -137,6 +234,25 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+
+  /* In-place label editor; sized to sit in the label's slot without resizing
+     the strip more than a long name already would. */
+  .tab-rename {
+    flex: 1 1 auto;
+    width: 120px;
+    min-width: 60px;
+    max-width: 170px;
+    padding: 1px 4px;
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    outline: none;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: inherit;
+    font-size: 12px;
+    line-height: 16px;
+    user-select: text;
   }
 
   .tab-dirty {

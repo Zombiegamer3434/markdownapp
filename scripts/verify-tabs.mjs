@@ -246,6 +246,160 @@ await page.evaluate(() => {
 await page.waitForFunction(() => window.__confirmCalls.length === 2, null, { timeout: 5000 });
 check('accepting the close removes the tab', await countTabs(), tabsBeforeDecline - 1);
 
+// --- Inline rename ------------------------------------------------------
+// Double-click replaces the label with an input; single click still activates.
+const hasTab = (name) =>
+  page.evaluate(
+    (n) => [...document.querySelectorAll('.tab .tab-name')].some((el) => el.textContent === n),
+    name
+  );
+const statusError = () => page.locator('.statusbar .error').textContent();
+const noRenameInput = () => page.waitForFunction(() => document.querySelector('input.tab-rename') === null, null, { timeout: 5000 });
+
+async function openRename(name) {
+  const tab = page.locator('.tab').filter({ has: page.getByText(name, { exact: true }) });
+  await tab.locator('.tab-name').dblclick();
+  // Once the input replaces the label the text-based tab locator no longer
+  // matches, so resolve the (single) open editor from the page instead.
+  const input = page.locator('input.tab-rename');
+  await input.waitFor({ state: 'visible', timeout: 5000 });
+  return input;
+}
+
+await page.evaluate(() => window.__whisperTabs.openDoc('Rename Me.md', 'rename body'));
+await page.waitForFunction(
+  () => [...document.querySelectorAll('.tab .tab-name')].some((n) => n.textContent === 'Rename Me.md'),
+  null,
+  { timeout: 5000 }
+);
+
+let renameInput = await openRename('Rename Me.md');
+check('double-click shows the rename input', await renameInput.count(), 1);
+check('rename input is pre-filled with the tab name', await renameInput.inputValue(), 'Rename Me.md');
+check(
+  'rename input selects the whole name',
+  await renameInput.evaluate((el) => el.selectionStart === 0 && el.selectionEnd === el.value.length),
+  true
+);
+
+await renameInput.fill('notes');
+await page.keyboard.press('Enter');
+await page.waitForFunction(
+  () => [...document.querySelectorAll('.tab .tab-name')].some((n) => n.textContent === 'notes.md'),
+  null,
+  { timeout: 5000 }
+);
+check('typing notes + Enter renames the untitled tab to notes.md', await hasTab('notes.md'), true);
+check('the renamed tab keeps no path', await page.evaluate(() =>
+  window.__whisperTabs.state().docs.find((d) => d.name === 'notes.md')?.path ?? null
+), null);
+
+renameInput = await openRename('notes.md');
+await renameInput.fill('should-not-stick');
+await page.keyboard.press('Escape');
+await noRenameInput();
+check('Escape cancels the rename', await hasTab('notes.md'), true);
+check('Escape does not apply the draft name', await hasTab('should-not-stick.md'), false);
+
+renameInput = await openRename('notes.md');
+await renameInput.fill('');
+await page.keyboard.press('Enter');
+await noRenameInput();
+check('empty name leaves the tab unchanged', await hasTab('notes.md'), true);
+
+renameInput = await openRename('notes.md');
+await renameInput.fill('bad/name');
+await page.keyboard.press('Enter');
+await noRenameInput();
+check('a name containing / is rejected', await hasTab('notes.md'), true);
+check('the rejected name reports an error', await statusError(), 'Names cannot contain "/" or "\\"');
+
+// A second untitled tab gives the collision rule something to collide with.
+await page.evaluate(() => window.__whisperTabs.openDoc('Collision Target.md', 'target body'));
+await page.waitForFunction(
+  () => [...document.querySelectorAll('.tab .tab-name')].some((n) => n.textContent === 'Collision Target.md'),
+  null,
+  { timeout: 5000 }
+);
+
+// Starting a rename and then clicking a different tab must not switch tabs.
+await page.locator('.tab').filter({ has: page.getByText('notes.md', { exact: true }) }).click();
+renameInput = await openRename('notes.md');
+await page.locator('.tab').filter({ has: page.getByText('Collision Target.md', { exact: true }) }).click();
+await noRenameInput();
+check('clicking another tab mid-edit does not activate it', await activeName(), 'notes.md');
+
+// The click was swallowed; a later click must activate normally.
+await page.locator('.tab').filter({ has: page.getByText('Collision Target.md', { exact: true }) }).click();
+await page.waitForFunction(
+  () => document.querySelector('.tab.active .tab-name')?.textContent === 'Collision Target.md',
+  null,
+  { timeout: 5000 }
+);
+check('a later click activates the other tab', await activeName(), 'Collision Target.md');
+check('single click does not open the rename input', await page.locator('input.tab-rename').count(), 0);
+
+// F2 on the focused tab is the keyboard route into the same editor.
+await page.locator('.tab').filter({ has: page.getByText('Collision Target.md', { exact: true }) }).focus();
+await page.keyboard.press('F2');
+await page.locator('input.tab-rename').waitFor({ state: 'visible', timeout: 5000 });
+check('F2 opens the rename input', await page.locator('input.tab-rename').inputValue(), 'Collision Target.md');
+await page.keyboard.press('Escape');
+await noRenameInput();
+check('Escape after F2 leaves the name unchanged', await hasTab('Collision Target.md'), true);
+
+renameInput = await openRename('notes.md');
+await renameInput.fill('Collision Target');
+await page.keyboard.press('Enter');
+await noRenameInput();
+check('renaming onto another untitled tab name is rejected', await hasTab('notes.md'), true);
+check('the collision reports an error', (await statusError())?.includes('already open'), true);
+
+const beforeRenameNewTab = await countTabs();
+await page.locator('.tabs-bar > button.tab-new').click();
+await page.waitForFunction(
+  (n) => document.querySelectorAll('.tab').length === n + 1,
+  beforeRenameNewTab,
+  { timeout: 5000 }
+);
+check('the + button still adds a tab after renaming', await countTabs(), beforeRenameNewTab + 1);
+check('the + button does not open a rename input', await page.locator('input.tab-rename').count(), 0);
+
+// Saved files rename through the Rust command; browser dev has no backend, so
+// stub the seam and assert the exact old/new paths.
+await page.evaluate(() => {
+  window.__renameCalls = [];
+  window.__whisperTabs.setRenameFile(async (oldPath, newPath) => {
+    window.__renameCalls.push({ oldPath, newPath });
+  });
+});
+await page.evaluate(() =>
+  window.__whisperTabs.openDoc('Disk.md', 'disk body', '/tmp/whisper/disk.md')
+);
+await page.waitForFunction(
+  () => [...document.querySelectorAll('.tab .tab-name')].some((n) => n.textContent === 'Disk.md'),
+  null,
+  { timeout: 5000 }
+);
+
+renameInput = await openRename('Disk.md');
+await renameInput.fill('renamed');
+await page.keyboard.press('Enter');
+await page.waitForFunction(
+  () => [...document.querySelectorAll('.tab .tab-name')].some((n) => n.textContent === 'renamed.md'),
+  null,
+  { timeout: 5000 }
+);
+const renameCalls = await page.evaluate(() => window.__renameCalls);
+check('saved rename calls the file helper once', renameCalls.length, 1);
+check('saved rename keeps the folder and adds .md', renameCalls[0]?.newPath, '/tmp/whisper/renamed.md');
+check('saved rename passes the old path', renameCalls[0]?.oldPath, '/tmp/whisper/disk.md');
+check(
+  'saved rename updates the stored path',
+  await page.evaluate(() => window.__whisperTabs.state().docs.find((d) => d.name === 'renamed.md')?.path),
+  '/tmp/whisper/renamed.md'
+);
+
 await page.close();
 await browser.close();
 

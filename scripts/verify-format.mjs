@@ -17,7 +17,16 @@ page.on('console', (m) => {
 await page.goto(URL, { waitUntil: 'networkidle' });
 await page.waitForSelector('.cm-content', { timeout: 15000 });
 await page.click('.cm-content');
-await page.waitForTimeout(100);
+// Poll for focus instead of sleeping: under parallel load the click's focus
+// can land after the next keyboard command otherwise.
+await page.waitForFunction(
+  () => {
+    const content = document.querySelector('.cm-content');
+    return !!content && content.contains(document.activeElement) && !!window.getSelection()?.rangeCount;
+  },
+  null,
+  { timeout: 5000 }
+);
 
 /** The caret's line is rendered raw by live preview, so this is the real doc text. */
 function readDoc() {
@@ -26,6 +35,28 @@ function readDoc() {
       .map((line) => line.textContent ?? '')
       .join('\n')
   );
+}
+
+/**
+ * Wait until the rendered document equals `expected` (or give up and let the
+ * following `check` report the mismatch). Fixed sleeps made this suite flake
+ * when the keyboard/render loop was starved by other Playwright workers.
+ */
+async function waitForDoc(expected) {
+  try {
+    await page.waitForFunction(
+      (text) => {
+        const actual = [...document.querySelectorAll('.cm-content .cm-line')]
+          .map((line) => line.textContent ?? '')
+          .join('\n');
+        return actual === text;
+      },
+      expected,
+      { timeout: 3000 }
+    );
+  } catch {
+    // Fall through: the assertion below prints both values.
+  }
 }
 
 function check(name, actual, expected) {
@@ -48,12 +79,21 @@ async function setDoc(...lines) {
       await page.keyboard.type(lines[i]);
     }
   }
-  await page.waitForTimeout(50);
+  await waitForDoc(lines.join('\n'));
 }
 
 async function selectAll() {
   await page.keyboard.press('Control+a');
-  await page.waitForTimeout(20);
+  // A non-collapsed native selection means CodeMirror has applied Mod-a; the
+  // old fixed sleep raced the next keypress on a loaded machine.
+  await page.waitForFunction(
+    () => {
+      const selection = window.getSelection();
+      return !!selection && selection.rangeCount > 0 && !selection.isCollapsed;
+    },
+    null,
+    { timeout: 3000 }
+  );
 }
 
 for (const [name, key, wrapped] of [
@@ -65,9 +105,11 @@ for (const [name, key, wrapped] of [
   await setDoc('word');
   await selectAll();
   await page.keyboard.press(key);
+  await waitForDoc(wrapped);
   check(`${name} wraps`, await readDoc(), wrapped);
 
   await page.keyboard.press(key);
+  await waitForDoc('word');
   check(`${name} unwraps`, await readDoc(), 'word');
 }
 
@@ -75,31 +117,39 @@ for (const [name, key, wrapped] of [
 await setDoc('word');
 await selectAll();
 await page.keyboard.press('Control+k');
+await waitForDoc('[word]()');
 check('link wraps selection', await readDoc(), '[word]()');
 await page.keyboard.type('https://example.com');
+await waitForDoc('[word](https://example.com)');
 check('link caret is inside parens', await readDoc(), '[word](https://example.com)');
 
 // Mod-k on a URL selection: the URL becomes the target, placeholder becomes text.
 await setDoc('https://example.com');
 await selectAll();
 await page.keyboard.press('Control+k');
+await waitForDoc('[text](https://example.com)');
 check('link uses URL selection as target', await readDoc(), '[text](https://example.com)');
 await page.keyboard.type('docs');
+await waitForDoc('[docs](https://example.com)');
 check('link placeholder is selected', await readDoc(), '[docs](https://example.com)');
 
 // Empty selection inserts a pair and keeps the caret between the markers.
 await setDoc();
 await page.keyboard.press('Control+b');
+await waitForDoc('****');
 check('empty selection inserts pair', await readDoc(), '****');
 await page.keyboard.type('x');
+await waitForDoc('**x**');
 check('empty pair caret is between markers', await readDoc(), '**x**');
 
 // Multi-line selections get one outer pair, not per-line markers.
 await setDoc('one', 'two');
 await selectAll();
 await page.keyboard.press('Control+b');
+await waitForDoc('**one\ntwo**');
 check('multi-line selection wraps whole range', await readDoc(), '**one\ntwo**');
 await page.keyboard.press('Control+b');
+await waitForDoc('one\ntwo');
 check('multi-line selection unwraps', await readDoc(), 'one\ntwo');
 
 await page.close();

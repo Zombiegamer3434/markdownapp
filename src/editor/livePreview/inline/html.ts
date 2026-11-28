@@ -181,8 +181,7 @@ export function buildHtml(line: InlineSource, ctx: LineContext): PendingDeco[] {
     }
 
     if (selfClosing) {
-      if (tag === 'br') out.push(tagDeco(tag, start, end));
-      else out.push(tagDeco(tag, start, end));
+      out.push(tagDeco(tag, start, end));
       claimSpan(ctx, start, end, 'html');
       continue;
     }

@@ -73,7 +73,6 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 ## Editing basics
 
-- [ ] Per-tab undo history (currently reset on tab switch — documented limitation)
 - [ ] Heading shortcuts `Cmd+1…6` and `Cmd+0` to clear
 - [ ] Tab/Shift+Tab inside lists nests and outdents items (Tab currently only indents)
 - [ ] Source / preview mode toggle (`Cmd+/`)
@@ -92,7 +91,6 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 ## Navigation and layout
 
-- [ ] Outline sidebar with heading jump (`sidebarVisible` store exists, unused)
 - [ ] Tab keyboard navigation (Ctrl+Tab, arrow keys in the tab strip)
 
 ## Output
@@ -112,7 +110,7 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 ## Tests and tooling
 
-- [ ] Fix `verify-format.mjs` timing flake under parallel Playwright load
+- [x] Fix `verify-format.mjs` timing flake under parallel Playwright load
 - [ ] Pin setext-vs-`---` behaviour (decided: thematic break, no setext) — already asserted, keep it
 - [ ] Add a markdown round-trip fixture set (open → save → byte-identical)
 

@@ -2,6 +2,8 @@
 
 import { derived, get, writable } from 'svelte/store';
 
+import type { Eol } from '../files/eol';
+
 /** One open document. The active doc is mirrored into the single EditorView. */
 export interface Doc {
   /** Stable identity for the tab, independent of its index in `openDocs`. */
@@ -10,6 +12,13 @@ export interface Doc {
   name: string;
   content: string;
   dirty: boolean;
+  /**
+   * Disk mtime the last successful open/save saw (ms since epoch). Null for
+   * untitled tabs and as the save-as expectation, where there is no baseline.
+   */
+  mtime: number | null;
+  /** On-disk line ending; the in-memory `content` always uses `\n`. */
+  eol: Eol;
   selection?: { anchor: number; head: number };
   scrollTop?: number;
 }
@@ -43,6 +52,8 @@ export function addDoc(input: {
   name?: string;
   content: string;
   dirty?: boolean;
+  mtime?: number | null;
+  eol?: Eol;
   selection?: Doc['selection'];
   scrollTop?: number;
 }): number {
@@ -52,6 +63,8 @@ export function addDoc(input: {
     name: input.name ?? fileName(input.path ?? null),
     content: input.content,
     dirty: input.dirty ?? false,
+    mtime: input.mtime ?? null,
+    eol: input.eol ?? '\n',
     selection: input.selection,
     scrollTop: input.scrollTop
   };

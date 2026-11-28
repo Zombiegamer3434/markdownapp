@@ -77,6 +77,17 @@ Or with `duti`:
 duti -s com.markdownapp.whisper md all
 ```
 
+## Verify
+
+```bash
+npm run verify
+```
+
+The runner serves the bundle with `vite preview` on a free port (4173 by default),
+runs each headless Playwright check sequentially, and prints a pass/fail table.
+CI (`.github/workflows/ci.yml`) runs `npm run check`, the production build,
+`cargo check`, and this suite on macOS.
+
 ## Structure
 
 - `src/App.svelte` — shell composition + editor lifecycle

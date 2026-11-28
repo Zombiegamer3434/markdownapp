@@ -16,6 +16,8 @@ export async function onOpenPath(handler: (path: string) => void): Promise<() =>
 }
 
 /** Read a known path (used by OS "open with" / double-click). */
-export async function readMarkdownFile(path: string): Promise<string> {
-  return tauriInvoke<string>('open_file', { path });
+export async function readMarkdownFile(
+  path: string
+): Promise<{ contents: string; mtime: number }> {
+  return tauriInvoke<{ contents: string; mtime: number }>('open_file', { path });
 }

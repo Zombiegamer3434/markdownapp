@@ -58,7 +58,7 @@ cross-cutting change is needed, edit only the single import/usage line and say s
 - `livePreview(options)` returns a CM `Extension`; `LiveRenderOptions.resolveImage`.
 - Cursor: `smoothCursor(options)`; CSS classes `.cm-smooth-cursor-layer`,
   `.cm-smooth-cursor-active`, `.cm-blink-paused`.
-- Tauri commands: `open_file`, `save_file`, `take_pending_file`.
+- Tauri commands: `open_file`, `save_file`, `rename_file`, `take_pending_file`.
 - Events: `menu-new`, `menu-new-tab`, `menu-open`, `menu-save`, `menu-save-as`,
   `menu-close-tab`, `menu-find`, `menu-find-next`, `menu-find-prev`,
   `menu-heading-1` … `menu-heading-6`, `menu-paragraph`, `menu-bold`,

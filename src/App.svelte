@@ -23,11 +23,15 @@
     onOpenPath,
     openExternalUrl,
     readMarkdownFile,
+    renameMarkdownFile,
     installCloseGuard,
     tauriInvoke,
     isTauri,
     confirmDiscard,
-    setConfirmOverride
+    setConfirmOverride,
+    detectEol,
+    forDisk,
+    forEditor
   } from './files';
   import { convertFileSrc } from '@tauri-apps/api/core';
   import type { EditorView } from '@codemirror/view';
@@ -84,6 +88,10 @@
     state(): { activeIndex: number; docs: Doc[] };
     /** Stub the destructive-action prompt; there is no native dialog headless. */
     setConfirm(fn: ((message: string) => boolean) | null): void;
+    /** Rename through the same path the inline tab editor uses. */
+    renameTab(index: number, name: string): Promise<void>;
+    /** Stub the disk rename so tests can observe old/new paths without Tauri. */
+    setRenameFile(fn: ((oldPath: string, newPath: string) => Promise<void>) | null): void;
     /** Run the quit path (flush + prompt) without a native backend. */
     quit(): Promise<void>;
   }
@@ -138,6 +146,12 @@
   let historyResetAttached = false;
   /** Settings panel visibility; the panel owns its own Escape/close button. */
   let settingsOpen = false;
+  /**
+   * Tabs whose autosave hit an external edit. Further debounce ticks are
+   * skipped (the tab stays dirty) until an explicit save succeeds, so we do
+   * not spam the same conflict at the user on every keystroke.
+   */
+  const autosaveBlocked = new Set<number>();
   /** Set once the component is torn down so late async work cannot re-arm. */
   let disposed = false;
   /** Serialises tab operations so two rapid switches cannot interleave. */
@@ -151,6 +165,19 @@
     statusMessage.set({ text, error });
     if (statusTimer) clearTimeout(statusTimer);
     statusTimer = setTimeout(() => statusMessage.set(null), 4000);
+  }
+
+  /** Tauri rejects with the backend's string; normalise both failure shapes. */
+  function errorText(e: unknown): string {
+    return e instanceof Error ? e.message : String(e);
+  }
+
+  /** Statusbar line for a failed write; conflicts get the canonical wording. */
+  function saveError(name: string, e: unknown): string {
+    const reason = errorText(e);
+    return reason.startsWith('file changed on disk')
+      ? `Could not save ${name}: the file changed on disk`
+      : `Could not save ${name}: ${reason}`;
   }
 
   /** Run a tab mutation after the previous one settles, success or failure. */
@@ -186,23 +213,30 @@
     const index = get(activeIndex);
     const doc = get(openDocs)[index];
     if (!doc?.path || !inTauri) return true;
+    // A conflict is only re-attempted by an explicit save, never by the timer.
+    if (autosaveBlocked.has(doc.id)) return false;
 
     const path = doc.path;
     const text = doc.content;
     try {
-      await saveMarkdownFile(path, text);
+      const mtime = await saveMarkdownFile(path, forDisk(text, doc.eol), doc.mtime);
+      autosaveBlocked.delete(doc.id);
       // The user may have kept typing (or switched) while the write was in
       // flight. Never overwrite newer store content with the stale snapshot;
       // only clear the dirty flag when it still matches what hit the disk.
       const at = findDocById(doc.id);
       const current = at >= 0 ? get(openDocs)[at] : undefined;
-      if (current?.path === path && current.content === text) {
-        updateDoc(at, { dirty: false });
+      if (current?.path === path) {
+        // The write succeeded, so its new mtime is authoritative even if the
+        // buffer moved on; only the dirty flag depends on the snapshot.
+        updateDoc(at, { mtime, dirty: current.content !== text });
       }
       return true;
     } catch (e) {
       console.error('autosave failed', e);
-      notify(`Could not autosave ${fileName(path)}`, true);
+      const blocked = errorText(e).startsWith('file changed on disk');
+      if (blocked) autosaveBlocked.add(doc.id);
+      notify(saveError(fileName(path), e), true);
       return false;
     }
   }
@@ -223,7 +257,7 @@
 
   function scheduleAutosave(): void {
     const doc = get(openDocs)[get(activeIndex)];
-    if (!doc?.path || !inTauri) return;
+    if (!doc?.path || !inTauri || autosaveBlocked.has(doc.id)) return;
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveTimer = undefined;
@@ -338,11 +372,17 @@
     });
   }
 
+  /** True while the inline tab rename owns focus; the editor must not steal it. */
+  function renameInputFocused(): boolean {
+    const active = document.activeElement;
+    return active instanceof HTMLInputElement && active.classList.contains('tab-rename');
+  }
+
   async function switchTab(index: number): Promise<void> {
     if (index < 0 || index >= get(openDocs).length) return;
     const current = get(activeIndex);
     if (index === current) {
-      view?.focus();
+      if (!renameInputFocused()) view?.focus();
       return;
     }
 
@@ -353,7 +393,9 @@
     if (index >= get(openDocs).length) return;
     setActive(index);
     loadActive(index);
-    view?.focus();
+    // A double-click activates and then opens the rename editor; a slow flush
+    // must not finish by yanking focus out of the just-opened input.
+    if (!renameInputFocused()) view?.focus();
   }
 
   async function cycleTab(delta: number): Promise<void> {
@@ -386,7 +428,7 @@
       try {
         const res = await openMarkdownFile();
         if (!res) return;
-        await openDocument(res.path, res.contents);
+        await openDocument(res.path, res.contents, res.mtime);
       } catch (e) {
         console.error('open dialog failed', e);
         notify('Could not open the document', true);
@@ -398,7 +440,7 @@
    * Open into an existing tab, or reuse a pristine Untitled tab.
    * Must run inside the tab queue; it switches directly instead of enqueuing.
    */
-  async function openDocument(path: string, contents: string): Promise<void> {
+  async function openDocument(path: string, contents: string, mtime: number | null): Promise<void> {
     const existing = findDocByPath(path);
     if (existing >= 0) {
       await switchTab(existing);
@@ -406,6 +448,10 @@
     }
 
     const name = fileName(path);
+    const eol = detectEol(contents);
+    // Keep the buffer (and the store) in CodeMirror's LF form; `forDisk`
+    // restores CRLF only on the way out.
+    const text = forEditor(contents);
     const pristine = get(openDocs).findIndex((doc) => doc.path === null && !doc.dirty);
 
     if (pristine >= 0) {
@@ -418,8 +464,10 @@
       updateDoc(pristine, {
         path,
         name,
-        content: contents,
+        content: text,
         dirty: false,
+        mtime,
+        eol,
         selection: { anchor: 0, head: 0 },
         scrollTop: 0
       });
@@ -428,7 +476,7 @@
       return;
     }
 
-    const index = addDoc({ path, name, content: contents, dirty: false });
+    const index = addDoc({ path, name, content: text, dirty: false, mtime, eol });
     await switchTab(index);
     view?.focus();
   }
@@ -441,8 +489,8 @@
         return;
       }
       try {
-        const contents = await readMarkdownFile(path);
-        await openDocument(path, contents);
+        const file = await readMarkdownFile(path);
+        await openDocument(path, file.contents, file.mtime);
       } catch (e) {
         console.error('failed to open', path, e);
         notify(`Could not open ${fileName(path)}`, true);
@@ -454,13 +502,15 @@
    * Record a successful write. The text that hit the disk may be older than
    * what is in the store if the user typed during the dialog/write, so keep
    * the newer content and leave the tab dirty in that case.
+   *
+   * `text` is the in-memory (LF) snapshot; `mtime` is the new disk mtime.
    */
-  function markSaved(id: number, path: string, text: string): void {
+  function markSaved(id: number, path: string, text: string, mtime: number): void {
     const at = findDocById(id);
     if (at < 0) return;
     const current = get(openDocs)[at];
     const changed = current ? current.content !== text : false;
-    updateDoc(at, { path, name: fileName(path), dirty: changed });
+    updateDoc(at, { path, name: fileName(path), dirty: changed, mtime });
     if (changed && get(activeIndex) === at) scheduleAutosave();
   }
 
@@ -481,9 +531,90 @@
       return;
     }
 
-    const text = get(openDocs)[at].content;
-    await saveMarkdownFile(next, text);
-    markSaved(id, next, text);
+    const doc = get(openDocs)[at];
+    const text = doc.content;
+    // The dialog already confirmed any overwrite, and this tab has no baseline
+    // for the destination, so there is no mtime expectation to enforce.
+    const mtime = await saveMarkdownFile(next, forDisk(text, doc.eol), null);
+    autosaveBlocked.delete(id);
+    markSaved(id, next, text, mtime);
+  }
+
+  /** Swap the basename of a path while keeping its folder and separator style. */
+  function replaceFileName(path: string, name: string): string {
+    const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+    return cut >= 0 ? `${path.slice(0, cut + 1)}${name}` : name;
+  }
+
+  /** Tabs always represent markdown; a bare name gets the canonical suffix. */
+  function withMarkdownExtension(name: string): string {
+    return /\.(md|markdown)$/i.test(name) ? name : `${name}.md`;
+  }
+
+  /** Disk rename seam; DEV tests replace it because browser dev has no Tauri. */
+  let renameFileImpl = renameMarkdownFile;
+
+  /**
+   * Inline tab rename. Untitled tabs only change their label; saved files are
+   * renamed on disk in the same folder. The caller has already trimmed input.
+   */
+  async function renameTab(index: number, typedName: string): Promise<void> {
+    const id = get(openDocs)[index]?.id;
+    if (id === undefined) return;
+    await enqueueTab(async () => {
+      const at = findDocById(id);
+      if (at < 0) return;
+      const doc = get(openDocs)[at];
+
+      const requested = typedName.trim();
+      if (!requested) return;
+      // Renames stay in the same folder; a separator would silently move it.
+      if (/[\\/]/.test(requested)) {
+        notify('Names cannot contain "/" or "\\"', true);
+        return;
+      }
+
+      const name = withMarkdownExtension(requested);
+      if (name === doc.name) return;
+
+      if (!doc.path) {
+        // Two untitled tabs may legitimately share a name, but renaming onto
+        // one is ambiguous for later saves, so refuse it.
+        const clash = get(openDocs).some((other, i) => i !== at && other.name === name);
+        if (clash) {
+          notify(`${name} is already open in another tab`, true);
+          return;
+        }
+        updateDoc(at, { name });
+        return;
+      }
+
+      const path = replaceFileName(doc.path, name);
+      if (findDocByPath(path) >= 0) {
+        notify(`${name} is already open in another tab`, true);
+        return;
+      }
+
+      // Only the active buffer can have an unsettled autosave; flush it before
+      // moving the file so no debounced write lands on the old path afterwards.
+      if (get(activeIndex) === at) await flushAutosave();
+
+      // Flushing can await disk I/O; resolve the tab again before using it.
+      const current = findDocById(id);
+      if (current < 0) return;
+      const oldPath = get(openDocs)[current].path;
+      if (!oldPath) return;
+
+      try {
+        await renameFileImpl(oldPath, path);
+      } catch (e) {
+        console.error('rename failed', e);
+        const reason = e instanceof Error ? e.message : String(e);
+        notify(`Could not rename ${doc.name}: ${reason}`, true);
+        return;
+      }
+      updateDoc(current, { path, name });
+    });
   }
 
   async function handleSave(): Promise<void> {
@@ -497,16 +628,22 @@
       // Let any debounced/in-flight autosave finish first so two writes cannot
       // race to the same path out of order.
       await flushAutosave();
-      if (!doc.path) {
+      // Resolve again: the flush may have changed the path (or closed the tab).
+      const at = findDocById(doc.id);
+      if (at < 0) return;
+      const current = get(openDocs)[at];
+      if (!current.path) {
         await saveAsDoc(doc.id);
         return;
       }
-      const text = doc.content;
-      await saveMarkdownFile(doc.path, text);
-      markSaved(doc.id, doc.path, text);
+      const path = current.path;
+      const text = current.content;
+      const mtime = await saveMarkdownFile(path, forDisk(text, current.eol), current.mtime);
+      autosaveBlocked.delete(doc.id);
+      markSaved(doc.id, path, text, mtime);
     } catch (e) {
       console.error('save failed', e);
-      notify(`Could not save ${doc.name}`, true);
+      notify(saveError(doc.name, e), true);
     }
   }
 
@@ -580,7 +717,13 @@
       openDoc: async (name, content, path = null) => {
         let index = -1;
         await enqueueTab(async () => {
-          index = addDoc({ path, name, content, dirty: false });
+          index = addDoc({
+            path,
+            name,
+            content: forEditor(content),
+            dirty: false,
+            eol: detectEol(content)
+          });
           await switchTab(index);
         });
         return index;
@@ -592,6 +735,10 @@
       state: () => ({ activeIndex: get(activeIndex), docs: get(openDocs) }),
       setConfirm: (fn) =>
         setConfirmOverride(fn ? async (message: string) => fn(message) : null),
+      renameTab,
+      setRenameFile: (fn) => {
+        renameFileImpl = fn ?? renameMarkdownFile;
+      },
       quit: quitSafely
     };
   }
@@ -914,6 +1061,7 @@
     on:activate={(event) => void selectTab(event.detail)}
     on:close={(event) => void closeTab(event.detail)}
     on:new-tab={() => void newTab()}
+    on:rename={(event) => void renameTab(event.detail.index, event.detail.name)}
   />
 
   <main class="editor-wrap" bind:this={editorWrap}>
