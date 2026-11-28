@@ -10,9 +10,19 @@ permissions:
   contents: write
 
 jobs:
-  macos-dmg:
-    name: Build universal macOS DMG
+  build:
+    name: Build ${{ matrix.target }} DMG
     runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            asset: Bare.dmg
+            artifact: dmg-arm64
+          - target: universal-apple-darwin
+            asset: Bare-universal.dmg
+            artifact: dmg-universal
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -32,10 +42,39 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-          key: universal
+          key: ${{ matrix.target }}
 
       - name: Install dependencies
         run: npm ci
+
+      # Ad-hoc signing keeps the binary launchable on Apple Silicon.
+      # For a warning-free first launch, add an Apple Developer ID certificate
+      # and notarization secrets (see the commented block at the bottom).
+      - name: Build DMG
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+        run: npm run tauri build -- --target ${{ matrix.target }} --bundles dmg
+
+      - name: Stage asset
+        run: |
+          mkdir -p out
+          cp src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg "out/${{ matrix.asset }}"
+          ls -lh out
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: out/*.dmg
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Resolve version
         id: ver
@@ -44,16 +83,11 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
-      # Ad-hoc signing keeps the universal binary launchable on Apple Silicon.
-      # For a warning-free first launch, add an Apple Developer ID certificate
-      # and notarization secrets (see the commented block at the bottom).
-      - name: Build universal DMG
-        env:
-          APPLE_SIGNING_IDENTITY: '-'
-        run: npm run tauri build -- --target universal-apple-darwin --bundles dmg
-
-      - name: Stage stable download name
-        run: cp src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg Bare.dmg
+      - name: Download DMGs
+        uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
@@ -64,20 +98,21 @@ jobs:
           prerelease: false
           body: |
             **Bare** — a barebones, Typora-like markdown editor with a smooth cursor.
-            Universal macOS build (Apple Silicon + Intel).
+
+            ### Download
+            - **`Bare.dmg`** — Apple Silicon (arm64). Recommended on M1/M2/M3/M4.
+            - **`Bare-universal.dmg`** — Apple Silicon + Intel.
 
             ### Install
-            1. Download `Bare.dmg` and open it.
+            1. Download the DMG and open it.
             2. Drag **Bare** into **Applications**.
             3. First launch: right-click **Bare** → **Open** → **Open**.
                If macOS still blocks it: **System Settings → Privacy & Security → Open Anyway**,
                or run `xattr -dr com.apple.quarantine /Applications/Bare.app` once.
 
-            This build is ad-hoc signed (not notarized with an Apple Developer ID),
+            Builds are ad-hoc signed (not notarized with an Apple Developer ID),
             which is why macOS asks once on first launch.
-          files: |
-            Bare.dmg
-            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          files: out/*.dmg
 
 # --- Optional: replace ad-hoc signing with Developer ID + notarization ---
 # Requires a paid Apple Developer account. Add these repo secrets:
@@ -88,7 +123,7 @@ jobs:
 #   APPLE_PASSWORD               app-specific password
 #   APPLE_TEAM_ID                10-char team id
 # Then remove `APPLE_SIGNING_IDENTITY: '-'` above and add the env block below
-# to the "Build universal DMG" step:
+# to the "Build DMG" step:
 #
 #        env:
 #          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
