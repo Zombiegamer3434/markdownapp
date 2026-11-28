@@ -1,0 +1,60 @@
+/* smoothCursor.css — visuals for the smooth-cursor fake caret.
+ *
+ * Import once in the app bundle alongside the extension:
+ *   import "./smoothCursor.css";
+ *
+ * NOTE on transitions: `transform` is written every animation frame by the
+ * rAF lerp in smoothCursor.ts, so it intentionally has NO CSS transition here
+ * (a transform transition would fight the rAF loop and double the glide time).
+ * Opacity is CSS-owned: fades on focus/blur and blinks via `cm-blink` keyframes.
+ */
+
+.cm-smooth-cursor-layer {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 10;
+}
+
+.cm-smooth-cursor-layer .cm-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  min-height: 1em;
+  margin-left: -1px; /* center the 2px caret on the target x position */
+  border-radius: 1px;
+  background-color: var(--smooth-cursor-color, currentColor);
+  opacity: 1;
+  will-change: transform;
+  transition: opacity 150ms ease-in-out;
+  animation: cm-blink 1.1s steps(1, end) infinite;
+}
+
+/* Applied by smoothCursor.ts for ~400ms after every move: solid, no blink. */
+.cm-smooth-cursor-layer .cm-cursor.cm-blink-paused {
+  animation: none;
+  opacity: 1;
+}
+
+@keyframes cm-blink {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  50%,
+  95% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cm-smooth-cursor-layer .cm-cursor {
+    animation: none;
+    transition: none;
+  }
+}
