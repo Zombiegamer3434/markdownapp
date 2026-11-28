@@ -2,44 +2,64 @@ import { type Line } from '@codemirror/state';
 import { Decoration } from '@codemirror/view';
 import {
   LINK_RE,
+  LINK_REF_RE,
   claimSpan,
-  matchStart,
+  isEscaped,
   overlapsClaimed,
+  resolveReference,
   type LineContext,
   type PendingDeco
 } from '../context';
 
-/** Markdown links: `[label](url)` hides the brackets/parens, keeps the label. */
+/**
+ * Collapse `[label](url)` down to the bare label: hide the opening bracket and
+ * the `](url)` chrome so the URL never leaks into the preview, and mark the
+ * label so `linkClick` can hit-test the rendered span.
+ */
+function linkDeco(
+  start: number,
+  labelLength: number,
+  spanEnd: number
+): PendingDeco[] {
+  const out: PendingDeco[] = [
+    { from: start, to: start + 1, deco: Decoration.replace({}) }
+  ];
+  const labelEnd = start + 1 + labelLength;
+  out.push({ from: labelEnd, to: spanEnd, deco: Decoration.replace({}) });
+  if (labelLength > 0) {
+    out.push({
+      from: start + 1,
+      to: labelEnd,
+      deco: Decoration.mark({ class: 'ty-link' })
+    });
+  }
+  return out;
+}
+
+/** Markdown links: `[label](url)`, `[label][id]` and `[label][]`. */
 export function buildLinks(line: Line, ctx: LineContext): PendingDeco[] {
   const out: PendingDeco[] = [];
 
   for (const m of line.text.matchAll(LINK_RE)) {
-    const start = matchStart(line, m);
+    const start = line.from + (m.index ?? 0);
     const end = start + m[0].length;
-    if (overlapsClaimed(ctx, start, end)) continue;
+    if (isEscaped(ctx, start)) continue;
+    // An escape inside the label is part of the label, not a competing rule.
+    if (overlapsClaimed(ctx, start, end, ['escape'])) continue;
 
-    const full = m[0];
-    const closeBracket = full.indexOf(']');
-    if (closeBracket < 0) continue;
+    out.push(...linkDeco(start, m[1].length, end));
+    claimSpan(ctx, start, end, 'link');
+  }
 
-    // Collapse `[` … `](url)` down to the bare label: hide the opening
-    // bracket and everything from the closing bracket through the paren, so
-    // the URL never leaks into the preview (`linkhttps://…`).
-    out.push({ from: start, to: start + 1, deco: Decoration.replace({}) });
-    out.push({
-      from: start + closeBracket,
-      to: end,
-      deco: Decoration.replace({})
-    });
-    // Mark the label itself so `linkClick` can hit-test the rendered span.
-    if (closeBracket > 1) {
-      out.push({
-        from: start + 1,
-        to: start + closeBracket,
-        deco: Decoration.mark({ class: 'ty-link' })
-      });
-    }
-    claimSpan(ctx, start, end);
+  for (const m of line.text.matchAll(LINK_REF_RE)) {
+    const start = line.from + (m.index ?? 0);
+    const end = start + m[0].length;
+    if (isEscaped(ctx, start)) continue;
+    if (overlapsClaimed(ctx, start, end, ['escape'])) continue;
+    if (!resolveReference(ctx, m[1], m[2])) continue;
+
+    out.push(...linkDeco(start, m[1].length, end));
+    claimSpan(ctx, start, end, 'link');
   }
 
   return out;

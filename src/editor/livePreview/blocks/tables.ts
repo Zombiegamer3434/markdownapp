@@ -8,10 +8,13 @@ import { lineDeco, type LineContext, type PendingDeco } from '../context';
  * This is a styled-source table, not a full grid editor. Every markdown row
  * remains its own `.cm-line`, so column alignment cannot come from the browser
  * table layout. Instead each cell becomes an inline-block with a computed
- * `min-width` in `ch`: the rows use a monospace font, so one `ch` is exactly
- * one glyph and every column agrees on its width. Delimiters turn into a `│`
- * widget (outer pipes are hidden) and the delimiter row collapses into a
- * separator.
+ * `ch` width: the rows use a monospace font, so one `ch` is exactly one glyph
+ * and every column agrees on its width. Each cell also carries that column's
+ * proportional share of the row; when the natural width exceeds the share the
+ * text wraps *inside* the cell. A per-column floor (longest word) keeps a
+ * narrow column from squeezing words like `Option` onto two lines. Delimiters
+ * turn into a `│` widget (outer pipes are hidden) and the delimiter row
+ * collapses into a separator.
  */
 
 export type TableRole = 'header' | 'delim' | 'body';
@@ -27,6 +30,8 @@ export interface TableRowInfo {
   last: boolean;
   /** Widest cell of each column, in characters; shared by every row. */
   widths: number[];
+  /** Narrowest safe width per column, in characters (longest word). */
+  minWords: number[];
   /** Per-column alignment from the delimiter row (`:--`, `:-:`, `--:`). */
   aligns: CellAlign[];
 }
@@ -43,6 +48,26 @@ const DELIM_CELL_RE = /^:?-+:?$/;
 /** Lines that begin another block construct end a table, per GFM. */
 const BLOCK_START_RE =
   /^ {0,3}(?:#{1,6}[ \t]|>|[-*+][ \t]|\d{1,9}[.)][ \t]|`{3,}|~{3,})/;
+
+/**
+ * Narrowest cell width, in characters, that keeps every word whole.
+ *
+ * `white-space: pre-wrap` preserves the padding space at the start of a raw
+ * cell, and a space at the *start* of a line is not hanging: it competes with
+ * the word for the first line box. So the first word's leading spaces count
+ * toward the floor. Later words can start a fresh line, where their preceding
+ * space hangs off the previous line, so only the word itself matters.
+ */
+function minCellChars(text: string): number {
+  let min = 1;
+  let first = true;
+  for (const match of text.matchAll(/\S+/g)) {
+    const lead = first ? (match.index ?? 0) : 0;
+    min = Math.max(min, lead + match[0].length);
+    first = false;
+  }
+  return min;
+}
 
 /** Offsets of `|` characters that are not escaped with a backslash. */
 function pipePositions(text: string): number[] {
@@ -130,8 +155,12 @@ export function collectTables(
     // Column widths: the widest *raw* cell (surrounding spaces included)
     // across header and body. Cells are then given a fixed width, so every row
     // produces identical column boxes — this is what makes the columns line up
-    // without a real table layout.
+    // without a real table layout. `minWords` is the narrowest each column may
+    // shrink before its longest word would have to break.
     const widths = header.cells.map(([from, to]) => to - from);
+    const minWords = header.cells.map(([from, to]) =>
+      minCellChars(headerText.slice(from, to))
+    );
     for (let i = ln + 2; i <= end; i++) {
       const text = doc.line(i).text;
       const parts = splitRow(text);
@@ -139,6 +168,7 @@ export function collectTables(
       parts.cells.forEach(([from, to], col) => {
         if (col >= widths.length) return;
         widths[col] = Math.max(widths[col], to - from);
+        minWords[col] = Math.max(minWords[col], minCellChars(text.slice(from, to)));
       });
     }
 
@@ -150,12 +180,20 @@ export function collectTables(
       return 'left';
     });
 
-    rows.set(ln, { role: 'header', first: true, last: !hasBody, widths, aligns });
+    rows.set(ln, {
+      role: 'header',
+      first: true,
+      last: !hasBody,
+      widths,
+      minWords,
+      aligns
+    });
     rows.set(ln + 1, {
       role: 'delim',
       first: false,
       last: false,
       widths,
+      minWords,
       aligns
     });
     for (let i = ln + 2; i <= end; i++) {
@@ -164,6 +202,7 @@ export function collectTables(
         first: false,
         last: i === end,
         widths,
+        minWords,
         aligns
       });
     }
@@ -227,11 +266,26 @@ export function buildTable(
   if (!parts) return out;
 
   // Cell padding lives on inline spans so the gutter stays consistent even
-  // when a cell starts with whitespace. `--cell-w` is the shared column width
-  // in `ch`; the mono row font makes that an exact glyph count.
+  // when a cell starts with whitespace. `--cell-w` is the natural column width
+  // in `ch`; `--cell-share` is this column's proportional share of the row
+  // (fractions, not percent, so CSS can multiply `100%` by it) and
+  // `--cell-min-word` is the floor that keeps the longest word whole.
+  //
+  // The share budget includes room for the `│` widgets and rounding slack:
+  // each pipe is about one mono glyph, so reserve 1.5ch per inner pipe plus
+  // 2ch overall. The shares therefore sum to under 100% and a row cannot
+  // overflow the column (which would otherwise offer the browser a break
+  // opportunity between cells). Body rows share the header's allocation.
+  const cellWidths = row.widths.map((w) => Math.max(w, 1));
+  const totalChars = cellWidths.reduce((sum, w) => sum + w, 0);
+  const pipeCount = Math.max(cellWidths.length - 1, 0);
+  const rowChars = totalChars + pipeCount * 1.5 + 2;
+
   parts.cells.forEach(([from, to], col) => {
     if (from >= to) return;
-    const width = Math.max(row.widths[col] ?? 0, 1);
+    const width = cellWidths[col] ?? 1;
+    const share = width / rowChars;
+    const minWord = Math.max(row.minWords[col] ?? 1, 1);
     const align = row.aligns[col] ?? 'left';
     out.push({
       from: line.from + from,
@@ -239,7 +293,11 @@ export function buildTable(
       deco: Decoration.mark({
         class: 'ty-cell',
         attributes: {
-          style: `--cell-w:${width};text-align:${align}`
+          style:
+            `--cell-w:${width};` +
+            `--cell-share:${share.toFixed(6)};` +
+            `--cell-min-word:${minWord};` +
+            `text-align:${align}`
         }
       })
     });

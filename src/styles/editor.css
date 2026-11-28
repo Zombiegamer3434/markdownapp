@@ -27,6 +27,13 @@
 .cm-content {
   caret-color: var(--accent);
   padding: 0 !important;
+  /* `.cm-scroller` is a flex row and `.cm-content` is its flex item. With the
+     default `min-width: auto`, a previewed table row (`white-space: pre`) sets
+     the item's automatic minimum size to the whole row's width, inflating the
+     content box past the reading column. The table cells' percentage caps then
+     resolve against that inflated width, so the table never shrinks. Allowing
+     the content item to shrink keeps every line at the text column's width. */
+  min-width: 0;
 }
 
 .cm-line {

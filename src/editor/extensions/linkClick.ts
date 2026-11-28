@@ -1,9 +1,12 @@
 /**
- * Cmd/Ctrl+click on a rendered link label opens its URL.
+ * Left click on a rendered link label opens its URL.
  *
  * Live preview (`inline/links.ts`) marks the label with `.ty-link` while hiding
- * the brackets and URL, so the visible text is a plain span. Plain clicks must
- * keep placing the caret; only the platform "open link" modifier is claimed.
+ * the brackets and URL, so the visible text is a plain span. The click is
+ * claimed on `mousedown`: the first mousedown makes the line active, which
+ * drops the preview decoration, so a `click` handler could never match the
+ * span. Alt/Option+click is deliberately left alone so the label still turns
+ * back into raw markdown and the text stays editable.
  */
 
 import { type Extension } from '@codemirror/state';
@@ -54,16 +57,20 @@ function safeUrl(raw: string): string | null {
   }
 }
 
-/** Cmd (macOS) / Ctrl (elsewhere) + click on `.ty-link`. */
+/** Plain or Cmd/Ctrl + click on a rendered `.ty-link`; Alt keeps the caret. */
 export function linkClick(options: LinkClickOptions): Extension {
   return EditorView.domEventHandlers({
     mousedown(event, view) {
+      // Right/middle click are not ours to claim.
       if (event.button !== 0) return false;
-      if (!event.metaKey && !event.ctrlKey) return false;
+      // Alt/Option+click is the escape hatch for editing the link text.
+      if (event.altKey) return false;
 
       const target = event.target;
       if (!(target instanceof Element)) return false;
 
+      // Only the rendered label is clickable; table cells, code spans and
+      // raw (active) lines have no `.ty-link` and fall through to the editor.
       const label = target.closest('.ty-link');
       if (!label) return false;
 
@@ -77,7 +84,8 @@ export function linkClick(options: LinkClickOptions): Extension {
       const url = safeUrl(linkUrlAt(view, pos) ?? '');
       if (!url) return false;
 
-      // Claim the mousedown so CodeMirror does not move the caret.
+      // Claim the mousedown so CodeMirror neither moves the caret nor drops
+      // the preview decoration; the URL is opened exactly once.
       event.preventDefault();
       options.openExternal(url);
       return true;

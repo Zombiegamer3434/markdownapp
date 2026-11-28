@@ -15,6 +15,7 @@ import {
   FENCE_OPEN_RE,
   activeLineNumbers,
   activeLinesKey,
+  lineDeco,
   type CodeLineInfo,
   type LineContext,
   type PendingDeco,
@@ -24,6 +25,14 @@ import { buildHeadings } from './inline/headings';
 import { buildEmphasis } from './inline/emphasis';
 import { buildLinks } from './inline/links';
 import { buildCode } from './inline/code';
+import { buildEscapes } from './inline/escapes';
+import { buildAutolinks } from './inline/autolinks';
+import { buildHtml } from './inline/html';
+import { buildEntities } from './inline/entities';
+import { buildInlinePlugins } from './inline/plugins';
+import { buildTypography } from './inline/typographer';
+import { buildHardBreak } from './inline/breaks';
+import { collectReferences } from './document';
 import { buildLists } from './blocks/lists';
 import { buildTasks } from './blocks/tasks';
 import { buildFences } from './blocks/fences';
@@ -105,6 +114,40 @@ function collectCodeBlocks(doc: Text): CodeBlocks {
 
   // Unclosed fence: treat the rest of the document as code.
   flush();
+
+  // Four-space indented code blocks. An indented run cannot interrupt a
+  // paragraph in CommonMark, so it only starts after a blank line (or at the
+  // top of the document).
+  let indented: number[] = [];
+  const flushIndented = (): void => {
+    for (let i = 0; i < indented.length; i++) {
+      content.set(indented[i], {
+        first: i === 0,
+        last: i === indented.length - 1,
+        indented: true
+      });
+    }
+    indented = [];
+  };
+
+  for (let ln = 1; ln <= doc.lines; ln++) {
+    if (fence.has(ln) || content.has(ln)) {
+      flushIndented();
+      continue;
+    }
+    const text = doc.line(ln).text;
+    if (!/^(?: {4}|\t)/.test(text)) {
+      flushIndented();
+      continue;
+    }
+    if (indented.length === 0 && ln > 1 && doc.line(ln - 1).text.trim() !== '') {
+      // Para continuation, not code.
+      continue;
+    }
+    indented.push(ln);
+  }
+  flushIndented();
+
   return { fence, content };
 }
 
@@ -135,6 +178,10 @@ export function buildLiveDecorations(
     doc,
     (ln) => fence.has(ln) || codeLines.has(ln)
   );
+  const { byKey: references, lineKeys: definitionLines } = collectReferences(
+    doc,
+    (ln) => fence.has(ln) || codeLines.has(ln)
+  );
   const pending: PendingDeco[] = [];
 
   for (let ln = 1; ln <= doc.lines; ln++) {
@@ -149,6 +196,7 @@ export function buildLiveDecorations(
           active: activeLines.has(ln),
           claimed: [],
           resolveImage,
+          references,
           fence: { kind: 'delimiter' }
         })
       );
@@ -162,10 +210,12 @@ export function buildLiveDecorations(
           active: activeLines.has(ln),
           claimed: [],
           resolveImage,
+          references,
           fence: {
             kind: 'content',
             first: codeInfo.first,
-            last: codeInfo.last
+            last: codeInfo.last,
+            indented: codeInfo.indented
           }
         })
       );
@@ -178,7 +228,7 @@ export function buildLiveDecorations(
       pending.push(
         ...buildTable(
           line,
-          { active: activeLines.has(ln), claimed: [], resolveImage },
+          { active: activeLines.has(ln), claimed: [], resolveImage, references },
           tableRow
         )
       );
@@ -187,12 +237,26 @@ export function buildLiveDecorations(
       continue;
     }
 
+    // `[id]: url "title"` is a document-level definition, not body text.
+    if (definitionLines.has(ln)) {
+      if (!activeLines.has(ln) && text.length > 0) {
+        pending.push(lineDeco('ty-link-def', line.from));
+        pending.push({
+          from: line.from,
+          to: line.to,
+          deco: Decoration.replace({})
+        });
+      }
+      continue;
+    }
+
     if (!text) continue;
 
     const ctx: LineContext = {
       active: activeLines.has(ln),
       claimed: [],
-      resolveImage
+      resolveImage,
+      references
     };
 
     // Thematic break: replace the row with an inline rule widget. A `---` row
@@ -213,13 +277,22 @@ export function buildLiveDecorations(
 
     // Rule order matters: earlier, more specific constructs claim spans so
     // later inline rules skip them. Backtick spans outrank links/images in
-    // CommonMark, so `` `[a](b)` `` must stay code.
+    // CommonMark, so `` `[a](b)` `` must stay code. Escapes come before the
+    // rules they suppress (`\*` is literal); images/links before autolinks so
+    // a URL inside `[label](url)` is not marked a second time.
     pending.push(...buildTasks(line, ctx));
     pending.push(...buildLists(line, ctx));
     pending.push(...buildCode(line, ctx));
+    pending.push(...buildEscapes(line, ctx));
     pending.push(...buildImages(line, ctx));
     pending.push(...buildLinks(line, ctx));
+    pending.push(...buildAutolinks(line, ctx));
+    pending.push(...buildHtml(line, ctx));
+    pending.push(...buildEntities(line, ctx));
+    pending.push(...buildInlinePlugins(line, ctx));
     pending.push(...buildEmphasis(line, ctx));
+    pending.push(...buildTypography(line, ctx));
+    pending.push(...buildHardBreak(line, ctx));
   }
 
   // Let RangeSet sort by (from, startSide). RangeSetBuilder demands a stricter

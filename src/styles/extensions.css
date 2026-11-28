@@ -1,0 +1,73 @@
+/* Live-preview inline extensions: sanitized HTML, GFM plugin syntaxes.
+   Kept out of widgets.css so the HTML/plugin rules have one owner. */
+
+.ty-html-ins,
+.ty-ins {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.ty-html-mark,
+.ty-mark {
+  background: rgba(255, 213, 79, 0.45);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 0.08em;
+}
+
+.ty-html-sub,
+.ty-sub {
+  vertical-align: sub;
+  font-size: 0.75em;
+  line-height: 0;
+}
+
+.ty-html-sup,
+.ty-sup {
+  vertical-align: super;
+  font-size: 0.75em;
+  line-height: 0;
+}
+
+.ty-html-code,
+.ty-html-kbd {
+  font-family: var(--code-font);
+  font-size: 0.9em;
+  background: var(--code-bg);
+  border-radius: 3px;
+  padding: 0 0.22em;
+}
+
+.ty-html-kbd {
+  border: 1px solid var(--border);
+}
+
+.ty-html-strike {
+  text-decoration: line-through;
+}
+
+.ty-html-u {
+  text-decoration: underline;
+}
+
+.ty-html-small {
+  font-size: 0.85em;
+}
+
+.ty-html-em {
+  font-style: italic;
+}
+
+.ty-html-strong {
+  font-weight: 700;
+}
+
+.ty-html-quote {
+  quotes: '“' '”' '‘' '’';
+}
+
+/* A hidden `[id]: url` row still occupies a source row; keep it out of the
+   reading rhythm when it is visible in raw form on the caret line. */
+.cm-line.ty-link-def {
+  color: var(--muted);
+}

@@ -1,8 +1,6 @@
 import { type Line } from '@codemirror/state';
 import { Decoration } from '@codemirror/view';
 import {
-  EMPHASIS_RE,
-  claimSpan,
   overlapsClaimed,
   type LineContext,
   type PendingDeco
@@ -16,6 +14,11 @@ import {
  * Matching follows CommonMark's flanking rule closely enough for prose:
  * a delimiter can open when text follows it and close when text precedes it,
  * and `_` never works inside a word.
+ *
+ * Whole delimiter runs are matched as one unit (`***bold***` is three stars on
+ * each side, not `**` + `*`), so a run is hidden completely or not at all.
+ * Claims are checked per run: pairs nest, so testing the whole pair range
+ * would let the inner pair veto the outer one.
  */
 
 interface Marker {
@@ -26,6 +29,10 @@ interface Marker {
   canClose: boolean;
 }
 
+// A run is a maximal stretch of one delimiter character. Splitting `***` into
+// `**` + `*` would leave a stray star once a pair is hidden.
+const DELIMITER_RUN_RE = /(\*+|_+|~+)/g;
+
 const isSpace = (ch: string | undefined): boolean =>
   ch === undefined || /\s/.test(ch);
 
@@ -34,16 +41,23 @@ const isWord = (ch: string | undefined): boolean =>
 
 function findMarkers(text: string): Marker[] {
   const markers: Marker[] = [];
-  for (const m of text.matchAll(EMPHASIS_RE)) {
+  for (const m of text.matchAll(DELIMITER_RUN_RE)) {
+    const run = m[0];
+    // Emphasis runs longer than three delimiters are not meaningful prose;
+    // leave them literal rather than guessing which subset was intended.
+    if (run.length > 3) continue;
+    // `~~` is the only tilde form we render; a lone `~` stays literal text.
+    if (run[0] === '~' && run.length !== 2) continue;
+
     const from = m.index ?? 0;
-    const to = from + m[0].length;
+    const to = from + run.length;
     const prev = text[from - 1];
     const next = text[to];
-    const underscore = m[0].startsWith('_');
+    const underscore = run[0] === '_';
     markers.push({
       from,
       to,
-      text: m[0],
+      text: run,
       // `_` is only a delimiter at a word boundary: it may not open right
       // after a word character, nor close right before one.
       canOpen: !isSpace(next) && (!underscore || !isWord(prev)),
@@ -83,17 +97,23 @@ export function buildEmphasis(line: Line, ctx: LineContext): PendingDeco[] {
   const out: PendingDeco[] = [];
 
   for (const [opener, closer] of pairMarkers(findMarkers(line.text))) {
-    const from = line.from + opener.from;
-    const to = line.from + closer.to;
-    if (overlapsClaimed(ctx, from, to)) continue;
+    const openFrom = line.from + opener.from;
+    const openTo = line.from + opener.to;
+    const closeFrom = line.from + closer.from;
+    const closeTo = line.from + closer.to;
 
-    out.push({ from, to: line.from + opener.to, deco: Decoration.replace({}) });
-    out.push({
-      from: line.from + closer.from,
-      to,
-      deco: Decoration.replace({})
-    });
-    claimSpan(ctx, from, to);
+    // Check the two delimiter runs, not the text between them: emphasis may
+    // nest inside emphasis, but a run that sits in a link, image or code span
+    // must stay literal. Skipping the whole pair keeps markers balanced.
+    if (
+      overlapsClaimed(ctx, openFrom, openTo) ||
+      overlapsClaimed(ctx, closeFrom, closeTo)
+    ) {
+      continue;
+    }
+
+    out.push({ from: openFrom, to: openTo, deco: Decoration.replace({}) });
+    out.push({ from: closeFrom, to: closeTo, deco: Decoration.replace({}) });
 
     // `~~` gets a real strikethrough; the syntax highlighter has no tag for it.
     if (opener.text === '~~' && closer.from > opener.to) {

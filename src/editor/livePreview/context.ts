@@ -10,14 +10,38 @@ export type ResolveImage = (src: string) => string;
 export interface CodeLineInfo {
   first: boolean;
   last: boolean;
+  /** True for a four-space indented code block (not fence content). */
+  indented?: boolean;
+}
+
+export type ClaimKind =
+  | 'syntax'
+  | 'escape'
+  | 'code'
+  | 'link'
+  | 'image'
+  | 'html'
+  | 'plugin';
+
+export interface Claim {
+  from: number;
+  to: number;
+  kind: ClaimKind;
+}
+
+export interface LinkReference {
+  href: string;
+  title?: string;
 }
 
 export interface LineContext {
   /** True when the caret (or any line of a multi-line selection) is on this line. */
   active: boolean;
   /** Spans already consumed by an earlier, more specific construct. */
-  claimed: Array<[number, number]>;
+  claimed: Claim[];
   resolveImage: ResolveImage;
+  /** Document-level `[id]: url "title"` map, collected once per rebuild. */
+  references: Map<string, LinkReference>;
 }
 
 /** Which part of a fenced code block a line belongs to. */
@@ -49,10 +73,12 @@ export const ORDERED_RE = /^([ \t]*)(\d{1,9})([.)])([ \t]+)/;
 
 // Global regexes are only iterated with `String.prototype.matchAll`, which
 // clones the pattern and never mutates the shared `lastIndex`.
-export const IMAGE_RE = /!\[([^\]]*)\]\(([^)]*)\)/g;
+export const IMAGE_RE = /!\[([^\]]*)\]\(((?:[^()\\]|\\.|\([^()]*\))*)\)/g;
 // Destination may contain one balanced pair of parentheses (e.g. Wikipedia
 // `Foo_(bar)` URLs) and backslash escapes; deeper nesting is not supported.
 export const LINK_RE = /\[([^\]]*)\]\(((?:[^()\\]|\\.|\([^()]*\))*)\)/g;
+export const IMAGE_REF_RE = /!\[([^\]]*)\]\[([^\]]*)\]/g;
+export const LINK_REF_RE = /\[([^\]]*)\]\[([^\]]*)\]/g;
 // CommonMark code spans are delimited by runs of *equal* backtick length, so
 // ``code`` and `code` are different spans. The content may contain shorter
 // backtick runs (``a ` b``).
@@ -108,13 +134,44 @@ export function findImageSource(raw: string): string {
 export function overlapsClaimed(
   ctx: LineContext,
   from: number,
-  to: number
+  to: number,
+  ignore: ClaimKind[] = []
 ): boolean {
-  return ctx.claimed.some(([a, b]) => from < b && to > a);
+  return ctx.claimed.some(
+    (claim) =>
+      !ignore.includes(claim.kind) && from < claim.to && to > claim.from
+  );
 }
 
-export function claimSpan(ctx: LineContext, from: number, to: number): void {
-  ctx.claimed.push([from, to]);
+export function claimSpan(
+  ctx: LineContext,
+  from: number,
+  to: number,
+  kind: ClaimKind = 'syntax'
+): void {
+  ctx.claimed.push({ from, to, kind });
+}
+
+/** True when the character at `pos` is the target of a backslash escape. */
+export function isEscaped(ctx: LineContext, pos: number): boolean {
+  return ctx.claimed.some(
+    (claim) => claim.kind === 'escape' && claim.from <= pos && pos < claim.to
+  );
+}
+
+/** Normalize a reference id the way CommonMark does (case/space folding). */
+export function normalizeReferenceKey(key: string): string {
+  return key.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/** Resolve `[text][id]` / `![alt][id]`; the empty id reuses the label. */
+export function resolveReference(
+  ctx: LineContext,
+  label: string,
+  id: string
+): LinkReference | undefined {
+  const key = normalizeReferenceKey(id === '' ? label : id);
+  return ctx.references.get(key);
 }
 
 /** Start offset of a regex match within a line. */

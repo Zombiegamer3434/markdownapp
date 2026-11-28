@@ -169,6 +169,15 @@
 
 /* ---- GFM tables (styled source, not a full grid) ---- */
 
+/* `.cm-content` is a flex item in CodeMirror's `.cm-scroller`. Its default
+   `min-width: auto` lets a wide table's max-content width inflate the content
+   box, so percentage cell caps would resolve against a width larger than the
+   reading column. Pinning it to the column keeps 100% equal to the text
+   measure, which is what the cell shares are computed against. */
+.cm-content {
+  min-width: 0;
+}
+
 .cm-line.ty-table-header,
 .cm-line.ty-table-row {
   font-family: var(--mono);
@@ -179,6 +188,15 @@
   padding-right: 12px !important;
   border-left: 1px solid var(--border);
   border-right: 1px solid var(--border);
+  /* Rows keep normal wrapping (`white-space: break-spaces` from
+     `.cm-lineWrapping`) so the text inside a cell can wrap. Every cell is an
+     inline-block capped by its share of the row, and the shares sum to less
+     than 100% including the pipe widgets, so the row never needs to break
+     *between* cells. `anywhere` is reset here and re-enabled on the cell:
+     otherwise the browser could invent a break opportunity between two
+     adjacent inline blocks before the caps have a chance to apply. */
+  overflow-wrap: normal;
+  word-break: normal;
 }
 
 .cm-line.ty-table-header {
@@ -218,19 +236,36 @@
 }
 
 /* Inline-block cell span + pipe widget give the cell padding. `--cell-w` is the
-   shared column width in `ch` (set per cell by the table rule); it is a fixed
-   width, not a minimum, so every row's columns land on the same x. `ch` is
+   column's natural width in `ch` (set per cell by the table rule), `ch` is
    exact because the row renders in the mono font. The `+ 14px` is the 7px
-   padding on each side (box-sizing accounts for it inside the width). */
+   padding on each side (box-sizing accounts for it inside the width).
+
+   `--cell-share` is the column's proportional share of the row (a unitless
+   fraction, so `100% * share` is valid), and `--cell-min-word` is the floor
+   that keeps the longest word in the column intact. The used width is
+   `max(min-word, min(natural width, share))`: wide columns wrap their text
+   inside the cell, short columns never shrink below their longest word. Rows
+   grow taller; they never split between cells because the shares already
+   account for the pipe widgets. */
 .ty-cell {
   display: inline-block;
   box-sizing: border-box;
   width: calc(var(--cell-w, 0) * 1ch + 14px);
+  max-width: calc(100% * var(--cell-share, 1));
+  /* Keep the longest word whole *when the column's share allows it*. A floor
+     larger than the share would win over `max-width` (CSS gives `min-width`
+     precedence) and push the row past the text column for an unbreakable
+     token such as a long path; `min()` caps the floor at the share, so
+     `overflow-wrap: anywhere` can still break that token and the row always
+     fits. */
+  min-width: min(
+    calc(var(--cell-min-word, 1) * 1ch + 14px),
+    calc(100% * var(--cell-share, 1))
+  );
   padding: 0 7px;
   vertical-align: top;
-  white-space: pre;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .ty-pipe {

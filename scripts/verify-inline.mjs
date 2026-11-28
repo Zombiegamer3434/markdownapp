@@ -9,7 +9,10 @@ const browser = await chromium.launch();
 const errors = [];
 const failures = [];
 
-const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+// Tall enough that the whole fixture stays in CodeMirror's viewport; otherwise
+// virtualisation drops the top lines and `querySelectorAll('.cm-line')` misses
+// assertions instead of failing them honestly.
+const page = await browser.newPage({ viewport: { width: 1100, height: 1800 } });
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
 page.on('console', (m) => {
   if (m.type() === 'error') errors.push(`console: ${m.text()}`);
@@ -65,6 +68,26 @@ const content = [
   '',
   '![alt text](./missing.png)',
   '',
+  'Nested __bold *italic*__ text.',
+  '',
+  'Nested *a **b** c* text.',
+  '',
+  'Nested **__both__** text.',
+  '',
+  'Nested ___triple___ text.',
+  '',
+  'Literal __bold__s stays raw.',
+  '',
+  'Literal x__bold__ stays raw.',
+  '',
+  'Literal a__b__c stays raw.',
+  '',
+  'Literal __ bold __ stays raw.',
+  '',
+  'Literal my_file_name.md stays raw.',
+  '',
+  'Literal 2 * 3 * 4 stays raw.',
+  '',
   'tail'
 ].join('\n');
 
@@ -119,6 +142,42 @@ check('strikethrough has line-through', strike?.decoration, 'line-through');
 // Underscore emphasis is the case the old pairing test missed entirely.
 const underscoreLine = lines.find((l) => l.text.includes('pair too'));
 check('underscore emphasis pairs', underscoreLine?.text, 'Strict one and two pair too.');
+
+// Nested emphasis: every delimiter pair hides, not just the innermost one.
+// Checking the whole pair range against earlier claims used to let the inner
+// pair veto the outer pair, leaving `__bold italic__` or `_triple_`.
+const nestedCases = [
+  { source: '__bold *italic*__', text: 'Nested bold italic text.' },
+  { source: '*a **b** c*', text: 'Nested a b c text.' },
+  { source: '**__both__**', text: 'Nested both text.' },
+  { source: '___triple___', text: 'Nested triple text.' }
+];
+for (const c of nestedCases) {
+  const line = lines.find((l) => l.text === c.text);
+  check(`nested emphasis hides all markers: ${c.source}`, line?.text, c.text);
+  if (!line || /[*_]/.test(line.text)) {
+    failures.push(
+      `delimiter survived in ${c.source}: ${JSON.stringify(line?.text)}`
+    );
+  }
+}
+
+// The flanking rules that keep prose literal must not regress while nesting.
+const literalCases = [
+  { needle: 'Literal __bold__s', text: 'Literal __bold__s stays raw.' },
+  { needle: 'Literal x__bold__', text: 'Literal x__bold__ stays raw.' },
+  { needle: 'Literal a__b__c', text: 'Literal a__b__c stays raw.' },
+  { needle: 'Literal __ bold __', text: 'Literal __ bold __ stays raw.' },
+  {
+    needle: 'Literal my_file_name.md',
+    text: 'Literal my_file_name.md stays raw.'
+  },
+  { needle: 'Literal 2 * 3 * 4', text: 'Literal 2 * 3 * 4 stays raw.' }
+];
+for (const c of literalCases) {
+  const line = lines.find((l) => l.text.includes(c.needle));
+  check(`literal markers stay raw: ${c.text}`, line?.text, c.text);
+}
 
 // A backtick span outranks a link, so this must not become a link.
 const codeLine = lines.find((l) => l.text.includes('wins'));

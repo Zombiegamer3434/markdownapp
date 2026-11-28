@@ -1,4 +1,4 @@
-// Headless regression check for Cmd/Ctrl+click on rendered link labels.
+// Headless regression check for clicking rendered link labels.
 // Run: npm run dev  (in another shell)  then: node scripts/verify-links.mjs
 import { chromium } from 'playwright';
 
@@ -36,67 +36,107 @@ function check(name, actual, expected) {
   }
 }
 
-const content = 'A [label](https://example.com/page) here.\n\n\ntail';
+const MAIN_LINE = 'A [label](https://example.com/page) here.';
+const BAD_LINE = 'Unsafe [bad](javascript:alert(1)) link.';
+const REL_LINE = 'Relative [rel](./notes.md) link.';
+
+const content = [MAIN_LINE, '', BAD_LINE, '', REL_LINE, '', '', 'tail'].join('\n');
 await page.evaluate(async (c) => {
   if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
   await window.__whisperTabs.openDoc('links.md', c);
 }, content);
 await page.waitForTimeout(400);
 
-// Park the caret on the final line so the link line is preview state.
+// Park the caret on the final line so every link line is preview state.
 await page.click('.cm-content');
 await page.keyboard.press('Control+End');
 await page.waitForTimeout(300);
 
-const label = await page.evaluate(() => {
-  const el = document.querySelector('.ty-link');
-  if (!el) return null;
-  const line = el.closest('.cm-line');
-  return {
-    text: el.textContent,
-    lineText: line ? line.textContent : null,
-    rect: (() => {
-      const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    })()
-  };
+const labels = await page.evaluate(() => {
+  const out = [];
+  for (const el of document.querySelectorAll('.ty-link')) {
+    const line = el.closest('.cm-line');
+    const r = el.getBoundingClientRect();
+    out.push({
+      text: el.textContent,
+      lineText: line ? line.textContent : null,
+      rect: { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    });
+  }
+  return out;
 });
 
-check('link label is marked with .ty-link', label?.text, 'label');
-if (!label) {
+const main = labels.find((l) => l.text === 'label');
+const bad = labels.find((l) => l.text === 'bad');
+const rel = labels.find((l) => l.text === 'rel');
+
+check('link label is marked with .ty-link', main?.text, 'label');
+if (!main) {
   failures.push('no .ty-link element in the preview');
 } else {
-  check('link URL stays hidden', label.lineText, 'A label here.');
+  check('link URL stays hidden', main.lineText, 'A label here.');
+  check('unsafe link is rendered as a label', bad?.lineText, 'Unsafe bad link.');
+  check('relative link is rendered as a label', rel?.lineText, 'Relative rel link.');
 }
 
-if (label) {
-  // Cmd/Ctrl+click must open the URL without moving the caret.
+/** Current open calls + which line holds the caret. */
+async function snapshot() {
+  return page.evaluate(() => ({
+    calls: window.__openCalls ?? [],
+    activeLine: document.querySelector('.cm-line.cm-activeLine')?.textContent ?? null,
+    links: document.querySelectorAll('.ty-link').length
+  }));
+}
+
+if (main && bad && rel) {
+  // A plain left click must open the URL, exactly once, and leave the caret put.
+  await page.mouse.click(main.rect.x, main.rect.y);
+  await page.waitForTimeout(300);
+  const afterPlain = await snapshot();
+  check('plain click opens exactly once', afterPlain.calls.length, 1);
+  check('plain click opens the link URL', afterPlain.calls[0], 'https://example.com/page');
+  check('plain click keeps the caret off the link line', afterPlain.activeLine, 'tail');
+  check('plain click keeps the link rendered', afterPlain.links, 3);
+
+  // Ctrl+click keeps working.
   await page.keyboard.down('Control');
-  await page.mouse.click(label.rect.x, label.rect.y);
+  await page.mouse.click(main.rect.x, main.rect.y);
   await page.keyboard.up('Control');
   await page.waitForTimeout(300);
+  const afterCtrl = await snapshot();
+  check('ctrl-click opens exactly once', afterCtrl.calls.length, 2);
+  check('ctrl-click opens the link URL', afterCtrl.calls[1], 'https://example.com/page');
+  check('ctrl-click keeps the caret off the link line', afterCtrl.activeLine, 'tail');
 
-  const afterModifier = await page.evaluate(() => ({
-    calls: window.__openCalls ?? [],
-    activeLine: document.querySelector('.cm-line.cm-activeLine')?.textContent ?? null
-  }));
-  check('modifier-click calls window.open once', afterModifier.calls.length, 1);
-  check('modifier-click opens the link URL', afterModifier.calls[0], 'https://example.com/page');
-  check('modifier-click keeps the caret off the link line', afterModifier.activeLine, 'tail');
-
-  // A plain click must place the caret and not open anything.
-  await page.mouse.click(label.rect.x, label.rect.y);
+  // Cmd+click keeps working.
+  await page.keyboard.down('Meta');
+  await page.mouse.click(main.rect.x, main.rect.y);
+  await page.keyboard.up('Meta');
   await page.waitForTimeout(300);
-  const afterPlain = await page.evaluate(() => ({
-    calls: window.__openCalls ?? [],
-    activeLine: document.querySelector('.cm-line.cm-activeLine')?.textContent ?? null
-  }));
-  check('plain click does not open the URL', afterPlain.calls.length, 1);
-  check(
-    'plain click places the caret on the raw link line',
-    afterPlain.activeLine,
-    'A [label](https://example.com/page) here.'
-  );
+  const afterCmd = await snapshot();
+  check('cmd-click opens exactly once', afterCmd.calls.length, 3);
+  check('cmd-click opens the link URL', afterCmd.calls[2], 'https://example.com/page');
+  check('cmd-click keeps the caret off the link line', afterCmd.activeLine, 'tail');
+
+  // Alt/Option+click is not claimed: no URL, caret lands on the raw line.
+  await page.keyboard.down('Alt');
+  await page.mouse.click(main.rect.x, main.rect.y);
+  await page.keyboard.up('Alt');
+  await page.waitForTimeout(300);
+  const afterAlt = await snapshot();
+  check('alt-click does not open the URL', afterAlt.calls.length, 3);
+  check('alt-click places the caret on the raw link line', afterAlt.activeLine, MAIN_LINE);
+
+  // Unsafe destinations never reach window.open.
+  await page.mouse.click(bad.rect.x, bad.rect.y);
+  await page.waitForTimeout(300);
+  const afterBad = await snapshot();
+  check('javascript: link does not open', afterBad.calls.length, 3);
+
+  await page.mouse.click(rel.rect.x, rel.rect.y);
+  await page.waitForTimeout(300);
+  const afterRel = await snapshot();
+  check('relative link does not open', afterRel.calls.length, 3);
 }
 
 await page.close();
