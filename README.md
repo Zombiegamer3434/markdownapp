@@ -1,6 +1,6 @@
 # Bare — barebones Typora-like markdown app
 
-**[Download the latest macOS DMG](https://github.com/Zombiegamer3434/markdownapp/releases/latest/download/Bare.dmg)** — Apple Silicon (arm64). Need Intel support? [`Bare-universal.dmg`](https://github.com/Zombiegamer3434/markdownapp/releases/latest/download/Bare-universal.dmg).
+**[Download the latest macOS DMG](https://github.com/Zombiegamer3434/markdownapp/releases/latest/download/Bare.dmg)** — universal (Apple Silicon + Intel).
 
 Tauri 2 + Svelte 5 + CodeMirror 6. Lightweight (<15MB target), Typora-style live preview, smooth cursor.
 
@@ -32,11 +32,8 @@ npm run tauri build
 
 ## Releases (GitHub Actions)
 
-`.github/workflows/release.yml` builds two macOS DMGs on `macos-15-intel` and attaches
-them to a GitHub Release:
-
-- `Bare.dmg` — arm64 (Apple Silicon), primary download
-- `Bare-universal.dmg` — arm64 + Intel
+`.github/workflows/release.yml` builds a **universal** DMG on `macos-15-intel` and attaches
+it to a GitHub Release as a stable asset named `Bare.dmg`.
 
 - Manual: Actions → **Release** → Run workflow
 - Or push a tag: `git tag v0.1.0 && git push origin v0.1.0`
