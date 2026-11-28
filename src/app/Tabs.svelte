@@ -27,7 +27,7 @@
 </script>
 
 <div class="tabs" role="tablist" aria-label="Open documents">
-  {#each $openDocs as doc, index (index)}
+  {#each $openDocs as doc, index (doc.id)}
     <div
       class="tab"
       class:active={index === $activeIndex}

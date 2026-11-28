@@ -4,6 +4,8 @@ import { derived, get, writable } from 'svelte/store';
 
 /** One open document. The active doc is mirrored into the single EditorView. */
 export interface Doc {
+  /** Stable identity for the tab, independent of its index in `openDocs`. */
+  id: number;
   path: string | null;
   name: string;
   content: string;
@@ -11,6 +13,9 @@ export interface Doc {
   selection?: { anchor: number; head: number };
   scrollTop?: number;
 }
+
+/** Monotonic tab identity: closing a middle tab must not renumber the others. */
+let nextDocId = 1;
 
 /** Basename for a path, used as the tab label. */
 export function fileName(path: string | null): string {
@@ -42,6 +47,7 @@ export function addDoc(input: {
   scrollTop?: number;
 }): number {
   const doc: Doc = {
+    id: nextDocId++,
     path: input.path ?? null,
     name: input.name ?? fileName(input.path ?? null),
     content: input.content,
@@ -81,12 +87,20 @@ export function setActive(index: number): void {
 
 /** Merge a patch into one document. */
 export function updateDoc(index: number, patch: Partial<Doc>): void {
-  openDocs.update((docs) => docs.map((doc, i) => (i === index ? { ...doc, ...patch } : doc)));
+  // The id is the tab's identity; a patch must never renumber it.
+  openDocs.update((docs) =>
+    docs.map((doc, i) => (i === index ? { ...doc, ...patch, id: doc.id } : doc))
+  );
 }
 
 /** Index of an already-open path, or -1. */
 export function findDocByPath(path: string): number {
   return get(openDocs).findIndex((doc) => doc.path === path);
+}
+
+/** Resolve a tab's stable id back to its current index, or -1 if it closed. */
+export function findDocById(id: number): number {
+  return get(openDocs).findIndex((doc) => doc.id === id);
 }
 
 export const docName = derived(activeDoc, ($doc) => $doc?.name ?? 'Untitled.md');
@@ -99,6 +113,10 @@ export const displayName = derived([docName, dirty], ([$docName, $dirty]) =>
 export const zoomLevel = writable(1);
 /** Transient statusbar readout ("120%"); null while hidden. */
 export const zoomHint = writable<string | null>(null);
+
+/** Transient error/status line for failed saves or opens; null while hidden. */
+export const statusMessage = writable<{ text: string; error: boolean } | null>(null);
+
 export const sidebarVisible = writable(false);
 
 /** Titlebar focus mode (dims every line except the active one). */

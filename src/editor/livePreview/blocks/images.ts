@@ -54,8 +54,8 @@ export function buildImages(line: Line, ctx: LineContext): PendingDeco[] {
 
     const src = findImageSource(m[2]);
     if (!src) {
-      // Unusable image markup: hide it rather than showing raw syntax.
-      out.push({ from: start, to: end, deco: Decoration.replace({}) });
+      // Empty destination: leave the source visible so nothing silently
+      // disappears, but claim it so the link rule does not re-render it.
       claimSpan(ctx, start, end);
       continue;
     }

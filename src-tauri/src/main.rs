@@ -2,20 +2,28 @@
 //!
 //! Responsibilities:
 //! - native File / Edit / View menus. Menu picks are forwarded to the
-//!   frontend as `menu-open`, `menu-save`, `menu-save-as`, `menu-zoom-in`,
-//!   `menu-zoom-out`, `menu-zoom-reset` and `menu-reload` events so the UI can
-//!   drive open/save dialogs and zoom.
-//! - `open_file` / `save_file` commands. These use plain `std::fs` I/O, so
-//!   they work with any user-picked path (no fs-plugin scope needed) and
-//!   are cheap enough to call from an autosave loop.
+//!   frontend as `menu-new`, `menu-new-tab`, `menu-open`, `menu-save`,
+//!   `menu-save-as`, `menu-close-tab`, `menu-find`, `menu-find-next`,
+//!   `menu-find-prev`, `menu-zoom-in`, `menu-zoom-out`, `menu-zoom-reset`,
+//!   `menu-reload` and `menu-quit` events so the UI can drive the same actions
+//!   as the keyboard shortcuts.
+//! - `open_file` / `save_file` / `quit_app` commands. The file commands use
+//!   plain `std::fs` I/O, so they work with any user-picked path (no fs-plugin
+//!   scope needed) and are cheap enough to call from an autosave loop.
+//!
+//! Quitting is deliberately driven by the UI: a menu pick or a bare
+//! `ExitRequested` becomes `menu-quit` / `quit-requested`, the frontend flushes
+//! autosave and confirms unsaved untitled tabs, then calls `quit_app`.
 //!
 //! Module map:
 //! - [`menu`]     native menus + menu event forwarding
 //! - [`open`]     OS-opened paths (`RunEvent::Opened` + Win/Linux argv fallback)
 //! - [`state`]    cold-start pending file + `take_pending_file`
-//! - [`commands`] `open_file` / `save_file`
+//! - [`commands`] `open_file` / `save_file` / `quit_app`
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use tauri::{Emitter, Manager};
 
 mod commands;
 mod menu;
@@ -31,6 +39,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::file::open_file,
             commands::file::save_file,
+            commands::app::quit_app,
             state::take_pending_file
         ])
         .menu(menu::build)
@@ -40,5 +49,25 @@ fn main() {
 
     open::handle_startup_args(&app);
 
-    app.run(open::handle_run_event);
+    app.run(|handle, event| {
+        if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
+            // `Some` means something already decided to exit (our `quit_app`
+            // or a restart), so it must go through. A bare request (code
+            // `None`) is a user action: hand it to the judge in the UI.
+            // With no window left there is nobody to ask; the close guard on
+            // that window already had its say.
+            //
+            // macOS Dock → Quit terminates NSApp directly and arrives as
+            // `RunEvent::Exit` only, so it cannot be delayed here; Cmd+Q is
+            // ours via the `quit` menu item instead.
+            if code.is_none()
+                && !commands::app::quit_approved()
+                && !handle.webview_windows().is_empty()
+            {
+                api.prevent_exit();
+                let _ = handle.emit("quit-requested", ());
+            }
+        }
+        open::handle_run_event(handle, event);
+    });
 }

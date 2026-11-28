@@ -16,6 +16,13 @@ import {
 } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import {
+  findNext,
+  findPrevious,
+  openSearchPanel,
+  search,
+  searchKeymap
+} from '@codemirror/search';
+import {
   syntaxHighlighting,
   HighlightStyle
 } from '@codemirror/language';
@@ -23,6 +30,9 @@ import { tags } from '@lezer/highlight';
 import { smoothCursor } from '../editor/cursor/smoothCursor';
 import { formatKeymap } from '../editor/extensions/format';
 import { taskToggle } from '../editor/extensions/taskToggle';
+import { listEditing } from '../editor/extensions/listEnter';
+import { openExternalUrl } from '../files';
+import { linkClick } from '../editor/extensions/linkClick';
 import { livePreview, type LiveRenderOptions } from '../editor/livePreview';
 import '../editor/cursor/caret.css';
 
@@ -49,12 +59,11 @@ const hello = (name: string) => \`hi \${name}\`;
 Happy writing.
 `;
 
-/* Minimal syntax tint that respects the app CSS vars. */
+/* Minimal syntax tint that respects the app CSS vars.
+   Headings are intentionally absent: their scale comes from the
+   `.ty-heading-*` line classes, and duplicating `font-size` here multiplied
+   with the CSS (2em line × 1.9em tag) into oversized text. */
 const highlight = HighlightStyle.define([
-  { tag: tags.heading1, fontSize: '1.9em', fontWeight: '700' },
-  { tag: tags.heading2, fontSize: '1.6em', fontWeight: '700' },
-  { tag: tags.heading3, fontSize: '1.35em', fontWeight: '700' },
-  { tag: tags.heading4, fontWeight: '700' },
   { tag: tags.emphasis, fontStyle: 'italic' },
   { tag: tags.strong, fontWeight: '700' },
   { tag: tags.link, textDecoration: 'underline' },
@@ -102,11 +111,15 @@ export function createEditor(
     extensions: [
       formatKeymap,
       taskToggle,
+      listEditing,
+      linkClick({ openExternal: openExternalUrl }),
+      keymap.of([...searchKeymap]),
       keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
       history(),
       drawSelection(),
       EditorView.lineWrapping,
       highlightActiveLine(),
+      search({ top: true }),
       markdown(),
       syntaxHighlighting(highlight),
       typoraTheme,
@@ -117,4 +130,18 @@ export function createEditor(
   });
 
   return new EditorView({ state, parent });
+}
+
+/* Search actions for the native menu. The shell stays free of CodeMirror
+   imports, so it calls these instead (see App.svelte `menu-find*`). */
+export function openFind(view: EditorView): void {
+  openSearchPanel(view);
+}
+
+export function findNextMatch(view: EditorView): boolean {
+  return findNext(view);
+}
+
+export function findPreviousMatch(view: EditorView): boolean {
+  return findPrevious(view);
 }

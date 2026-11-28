@@ -5,6 +5,25 @@ A lightweight, Typora-like markdown editor. Tauri 2 (Rust) + Svelte 5 + CodeMirr
 **Read this before touching code.** It exists so multiple agents can work in parallel
 without editing the same files.
 
+## Working agreement: delegate implementation
+
+Anything that needs more than a single small edit goes to a sub-agent with an
+explicit file-ownership list, then is verified and committed by the orchestrator.
+
+- Small, low-risk edits (a comment, a one-line style/typo fix, a doc touch-up) may
+  be made directly by the orchestrator.
+- Anything multi-file, behavioural, or likely to need several rounds of iteration —
+  features, bug hunts, refactors, test work — is delegated. Do not iterate on a fix
+  locally after the first attempt fails; hand it to an agent with the failing evidence.
+- One owner per file per wave. Disjoint slices run in parallel; anything touching a
+  shared hub (`App.svelte`, `src/lib/editor.ts`, `src/styles/editor.css`) runs alone
+  or is wired by a single designated agent.
+- Sub-agents must state what they changed, what they ran, and what they could not
+  verify. A wave is done only when `npm run check`, `npm run build`, the relevant
+  `scripts/verify-*.mjs`, and `cargo check` pass.
+- The orchestrator may run read-only commands (grep, git status, verify scripts,
+  `cargo check`) and make the commit.
+
 ## Verify before you claim done
 
 ```bash
@@ -40,7 +59,10 @@ cross-cutting change is needed, edit only the single import/usage line and say s
 - Cursor: `smoothCursor(options)`; CSS classes `.cm-smooth-cursor-layer`,
   `.cm-smooth-cursor-active`, `.cm-blink-paused`.
 - Tauri commands: `open_file`, `save_file`, `take_pending_file`.
-- Events: `menu-open`, `menu-save`, `menu-save-as`, `menu-reload`, `open-path`.
+- Events: `menu-new`, `menu-new-tab`, `menu-open`, `menu-save`, `menu-save-as`,
+  `menu-close-tab`, `menu-find`, `menu-find-next`, `menu-find-prev`,
+  `menu-zoom-in`, `menu-zoom-out`, `menu-zoom-reset`, `menu-reload`,
+  `menu-quit`, `quit-requested`, `open-path`.
 - Store names in `src/app/stores.ts` are the public API for the shell.
 
 ## CodeMirror rules learned the hard way

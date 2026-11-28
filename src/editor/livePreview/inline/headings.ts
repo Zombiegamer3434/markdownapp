@@ -20,6 +20,17 @@ export function buildHeadings(line: Line, ctx: LineContext): PendingDeco[] {
       to: line.from + heading[0].length,
       deco: Decoration.replace({})
     });
+
+    // ATX closing hashes (`## Title ##`) are syntax too; leaving them makes
+    // the preview read `Title ##`.
+    const closing = /[ \t]+#+[ \t]*$/.exec(line.text);
+    if (closing && closing.index >= heading[0].length) {
+      out.push({
+        from: line.from + closing.index,
+        to: line.to,
+        deco: Decoration.replace({})
+      });
+    }
   }
 
   return out;

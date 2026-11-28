@@ -12,6 +12,8 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 - [x] Task lists with clickable gutter checkbox and `Cmd+Enter` toggle
 - [x] Active line shows raw markdown; everything else previews
 - [x] List continuation on Enter, empty-item exit, Tab/Shift+Tab indentation (`indentWithTab`)
+- [x] Enter on an empty nested item de-nests one level; outermost items exit the list; `- ` inside a fence stays literal
+- [x] Ordered markers reserve a fixed marker column so `1.`, `10.` and the caret's raw line share the same content x
 - [x] Markdown formatting shortcuts: `Cmd+B/I/E`, `Cmd+Shift+X` (strike), `Cmd+K` (link), toggle-aware and multi-line safe
 - [x] Emphasis/underscore pairing follows flanking rules (`my_file_name.md`, `2 * 3 * 4` stay literal)
 - [x] Smooth caret: glide animation, `smooth`/`hard`/`off` blink, type-pause, reduced-motion safe
@@ -43,10 +45,8 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 ## In flight (agents working)
 
-- [ ] Enter on an empty nested list item de-nests one level; on an outermost item it exits the list
-- [ ] Numbered-list markers align with bullet/checkbox gutters at every nesting level and digit width
 - [ ] List glyph sizing: bullets, numbers and checkboxes match the body text size
-- [ ] Rounded checkbox with a smooth tick animation (CSS-drawn tick for now; swap in the real SVG when supplied)
+- [ ] Rounded checkbox with a smooth tick animation (CSS-drawn tick; the supplied design page turned out to be the app icon, not a tick)
 
 ## Typography and appearance
 

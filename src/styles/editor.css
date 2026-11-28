@@ -18,6 +18,10 @@
 .cm-scroller {
   overflow: visible !important;
   font-family: inherit !important;
+  /* CM's base theme hard-codes `line-height: 1.4` on the scroller, which
+     silently overrode the editor's 1.75 (inherited rules lose to an explicit
+     one). Restate the app value here so prose and code blocks share it. */
+  line-height: var(--editor-line-height, 1.75) !important;
 }
 
 .cm-content {
@@ -54,6 +58,14 @@
 
 .focus-mode .cm-activeLine {
   opacity: 1;
+}
+
+/* Respect the OS reduced-motion preference: dimming still happens (it carries
+   meaning) but it snaps instead of fading. */
+@media (prefers-reduced-motion: reduce) {
+  .focus-mode .cm-line {
+    transition: none;
+  }
 }
 
 /* ---- Dillinger-style heading scale ----
@@ -145,3 +157,58 @@
   line-height: var(--editor-line-height, 1.75);
 }
 
+/* ---- Search panel (Mod+F) ---- */
+/* CM's defaults are light-only and outrank plain selectors, hence the
+   `.cm-editor` prefixes and forced colours; app tokens handle dark mode. */
+.cm-panels {
+  border-bottom: 1px solid var(--border) !important;
+  background: var(--bg) !important;
+  color: var(--fg) !important;
+}
+.cm-editor .cm-panel.cm-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 12px;
+  font-family: var(--sans);
+  font-size: 12px;
+}
+.cm-editor .cm-panel.cm-search .cm-textfield,
+.cm-editor .cm-panel.cm-search .cm-button {
+  margin: 0;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background-color: var(--bg);
+  background-image: none;
+  color: var(--fg);
+  font: inherit;
+}
+.cm-editor .cm-panel.cm-search .cm-button {
+  background-color: var(--code-bg);
+  cursor: pointer;
+}
+.cm-editor .cm-panel.cm-search .cm-button:hover,
+.cm-editor .cm-panel.cm-search .cm-textfield:focus {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+.cm-editor .cm-panel.cm-search label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.cm-editor .cm-panel.cm-search button[name='close'] {
+  color: var(--muted);
+  cursor: pointer;
+}
+.cm-searchMatch {
+  background: var(--selection) !important;
+  outline: 1px solid var(--border);
+}
+.cm-searchMatch-selected {
+  background: var(--selection) !important;
+  outline: 2px solid var(--accent);
+}

@@ -34,12 +34,18 @@ const docLines = [
   '- [x] second'
 ];
 
-await page.keyboard.press('Control+a');
-for (let i = 0; i < docLines.length; i++) {
-  if (i > 0) await page.keyboard.press('Enter');
-  await page.keyboard.type(docLines[i]);
-}
-await page.waitForTimeout(200);
+// Load through the tab test API. Typing would let markdown's
+// insertNewlineContinueMarkup rewrite `- ` items mid-fixture.
+await page.evaluate(async (lines) => {
+  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
+  await window.__whisperTabs.openDoc('tables.md', lines.join('\n'));
+}, docLines);
+await page.waitForTimeout(400);
+
+// Park the caret on the final task row so the table is preview state.
+await page.click('.cm-content');
+await page.keyboard.press('Control+End');
+await page.waitForTimeout(300);
 
 function check(name, actual, expected) {
   if (actual === expected) {
@@ -101,6 +107,16 @@ check(
   alignment.every((r) => r.pipes === columnCount - 1),
   true
 );
+
+// `:--:` in the delimiter row must reach the rendered cells.
+const aligns = await page.evaluate(() => {
+  const row = document.querySelector('.cm-line.ty-table-header');
+  if (!row) return [];
+  return [...row.querySelectorAll('.ty-cell')].map(
+    (cell) => getComputedStyle(cell).textAlign
+  );
+});
+check('alignment marker centers its column', aligns[1], 'center');
 
 // The first task is an inactive preview row: its `- [ ]` marker is hidden
 // and the checkbox is the CSS glyph in the gutter. Hit-test that gutter.
@@ -169,6 +185,86 @@ if (!previewTask) {
     line = await activeLine();
     check('text click does not toggle', line?.text, '- [ ] first');
   }
+}
+
+/* ---- Cell width / ellipsis ----------------------------------------------
+ * Cells are fixed-width inline blocks with `white-space: pre` and
+ * `text-overflow: ellipsis`. That is only safe because the column width is
+ * computed from the widest raw cell in the table. These checks pin that: every
+ * cell's content must fit (scrollWidth <= clientWidth). If a column is narrower
+ * than its content the browser silently ellipsizes it, which is the failure.
+ */
+async function measureCells() {
+  return page.evaluate(() =>
+    [
+      ...document.querySelectorAll(
+        '.cm-line.ty-table-header .ty-cell, .cm-line.ty-table-row .ty-cell'
+      )
+    ].map((cell) => ({
+      text: cell.textContent ?? '',
+      scrollWidth: cell.scrollWidth,
+      clientWidth: cell.clientWidth
+    }))
+  );
+}
+
+const wideContent = [
+  '| File | Responsibility |',
+  '| --- | --- |',
+  '| src/editor/livePreview/index.ts | decoration pass |',
+  '| src/editor/livePreview/blocks/tables.ts | GFM tables |',
+  '| src/editor/livePreview/inline/emphasis.ts | emphasis pairing |'
+].join('\n');
+
+await page.evaluate(async (content) => {
+  if (!window.__whisperTabs) throw new Error('__whisperTabs test API missing');
+  await window.__whisperTabs.openDoc('wide-table.md', content);
+}, wideContent);
+await page.waitForTimeout(400);
+await page.click('.cm-content');
+await page.keyboard.press('Control+End');
+await page.waitForTimeout(300);
+
+const wideCells = await measureCells();
+check('wide table renders six cells', wideCells.length, 6);
+const clipped = wideCells.filter((c) => c.scrollWidth > c.clientWidth + 1);
+if (clipped.length > 0) {
+  failures.push(
+    `cells are silently ellipsized at normal width: ${JSON.stringify(clipped)}`
+  );
+} else {
+  console.log('ok - no table cell is ellipsized at normal width');
+}
+
+// Narrow viewport: the styled-source table cannot wrap, so the row itself may
+// overflow the shell. That is documented, expected behaviour (the alternative
+// is a broken grid). What must NOT happen is a per-cell silent ellipsis.
+await page.setViewportSize({ width: 360, height: 800 });
+await page.waitForTimeout(400);
+const narrowCells = await measureCells();
+const narrowClipped = narrowCells.filter((c) => c.scrollWidth > c.clientWidth + 1);
+check('narrow viewport still measures every cell', narrowCells.length, 6);
+if (narrowClipped.length > 0) {
+  failures.push(
+    `cells are silently ellipsized at narrow width: ${JSON.stringify(narrowClipped)}`
+  );
+} else {
+  console.log('ok - no table cell is ellipsized at narrow width');
+}
+
+const narrowOverflow = await page.evaluate(() => {
+  const row = document.querySelector('.cm-line.ty-table-row');
+  return {
+    viewport: window.innerWidth,
+    rowRight: row ? row.getBoundingClientRect().right : null
+  };
+});
+if (narrowOverflow.rowRight !== null && narrowOverflow.rowRight > narrowOverflow.viewport) {
+  console.log(
+    `note - at ${narrowOverflow.viewport}px wide the table row overflows the viewport ` +
+      '(styled source does not wrap); the shell clips the right edge. Cells themselves ' +
+      'stay un-ellipsized, which is what this check pins.'
+  );
 }
 
 await page.close();

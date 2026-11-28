@@ -7,10 +7,13 @@
  */
 
 export type ShortcutAction =
+  | 'new-tab'
   | 'open'
   | 'save'
   | 'save-as'
   | 'find'
+  | 'find-next'
+  | 'find-prev'
   | 'close-tab'
   | 'next-tab'
   | 'prev-tab'
@@ -33,6 +36,9 @@ export interface ShortcutDefinition {
  * a stricter Shift requirement should be unambiguous either way.
  */
 export const SHORTCUTS: readonly ShortcutDefinition[] = [
+  // Both chords are common for "blank document"; accept either.
+  { chord: 'Mod+N', action: 'new-tab', keys: ['n'], shift: false },
+  { chord: 'Mod+T', action: 'new-tab', keys: ['t'], shift: false },
   { chord: 'Mod+O', action: 'open', keys: ['o'], shift: false },
   { chord: 'Mod+S', action: 'save', keys: ['s'], shift: false },
   { chord: 'Mod+Shift+S', action: 'save-as', keys: ['s'], shift: true },
@@ -46,7 +52,11 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
   { chord: 'Mod+=', action: 'zoom-in', keys: ['=', '+'] },
   { chord: 'Mod+-', action: 'zoom-out', keys: ['-', '_'] },
   { chord: 'Mod+0', action: 'zoom-reset', keys: ['0'], shift: false },
-  { chord: 'Mod+F', action: 'find', keys: ['f'], shift: false }
+  { chord: 'Mod+F', action: 'find', keys: ['f'], shift: false },
+  // CodeMirror's default search keymap is shadowed by the shell, so the
+  // find-next/prev chords live here too (menu items use the same actions).
+  { chord: 'Mod+G', action: 'find-next', keys: ['g'], shift: false },
+  { chord: 'Mod+Shift+G', action: 'find-prev', keys: ['g'], shift: true }
 ];
 
 export type ShortcutHandlers = Record<ShortcutAction, () => void>;

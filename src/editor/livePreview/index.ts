@@ -195,7 +195,9 @@ export function buildLiveDecorations(
       resolveImage
     };
 
-    // Thematic break: replace the row with an inline rule widget.
+    // Thematic break: replace the row with an inline rule widget. A `---` row
+    // directly under a paragraph is a setext H2 in CommonMark, but we keep the
+    // HR reading on purpose (Typora does the same); see `blocks/hr.ts`.
     const hr = buildHr(line, ctx);
     if (hr.length > 0) {
       pending.push(...hr);
@@ -210,12 +212,13 @@ export function buildLiveDecorations(
     if (ctx.active) continue;
 
     // Rule order matters: earlier, more specific constructs claim spans so
-    // later inline rules skip them.
+    // later inline rules skip them. Backtick spans outrank links/images in
+    // CommonMark, so `` `[a](b)` `` must stay code.
     pending.push(...buildTasks(line, ctx));
     pending.push(...buildLists(line, ctx));
+    pending.push(...buildCode(line, ctx));
     pending.push(...buildImages(line, ctx));
     pending.push(...buildLinks(line, ctx));
-    pending.push(...buildCode(line, ctx));
     pending.push(...buildEmphasis(line, ctx));
   }
 

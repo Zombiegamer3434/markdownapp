@@ -18,15 +18,18 @@ export function buildCode(line: Line, ctx: LineContext): PendingDeco[] {
     const end = start + m[0].length;
     if (overlapsClaimed(ctx, start, end)) continue;
 
-    out.push({ from: start, to: start + 1, deco: Decoration.replace({}) });
+    // `INLINE_CODE_RE` only matches when opener and closer are runs of the
+    // same length; hide the whole run, not just one backtick.
+    const ticks = m[1].length;
+    out.push({ from: start, to: start + ticks, deco: Decoration.replace({}) });
     out.push({
-      from: end - 1,
+      from: end - ticks,
       to: end,
       deco: Decoration.replace({})
     });
     out.push({
-      from: start + 1,
-      to: end - 1,
+      from: start + ticks,
+      to: end - ticks,
       deco: Decoration.mark({ class: 'ty-code' })
     });
     claimSpan(ctx, start, end);

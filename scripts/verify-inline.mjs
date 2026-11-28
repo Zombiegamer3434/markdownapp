@@ -30,6 +30,9 @@ function check(name, actual, expected) {
 
 // Load through the tab test API: typing would let markdown's
 // insertNewlineContinueMarkup rewrite the document (it continues `- ` items).
+const PIXEL =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==';
+
 const content = [
   '# Sample heading',
   '',
@@ -39,7 +42,26 @@ const content = [
   '',
   'Markers *italic*, **bold** and ~~struck~~ must pair.',
   '',
+  'Strict _one_ and __two__ pair too.',
+  '',
+  'Code `[a](https://code.test)` wins.',
+  '',
+  'Double ``code`` span and inner ``a ` b`` tick.',
+  '',
+  'A [wiki](https://example.com/Foo_(bar)) link.',
+  '',
+  '![angle](<' + PIXEL + '>) image.',
+  '',
+  '# Closing hashes #',
+  '',
   '> quoted line',
+  '',
+  '>> nested quote',
+  '',
+  '> - item',
+  '',
+  'Setext paragraph',
+  '---',
   '',
   '![alt text](./missing.png)',
   '',
@@ -94,6 +116,65 @@ const strike = await page.evaluate(() => {
 check('strikethrough renders with a line', strike?.text, 'struck');
 check('strikethrough has line-through', strike?.decoration, 'line-through');
 
+// Underscore emphasis is the case the old pairing test missed entirely.
+const underscoreLine = lines.find((l) => l.text.includes('pair too'));
+check('underscore emphasis pairs', underscoreLine?.text, 'Strict one and two pair too.');
+
+// A backtick span outranks a link, so this must not become a link.
+const codeLine = lines.find((l) => l.text.includes('wins'));
+check(
+  'code spans beat links',
+  codeLine?.text,
+  'Code [a](https://code.test) wins.'
+);
+const codeLineHasLink = await page.evaluate(() => {
+  const line = [...document.querySelectorAll('.cm-line')].find((l) =>
+    (l.textContent ?? '').includes('wins')
+  );
+  return line ? line.querySelectorAll('.ty-link').length : -1;
+});
+check('code span is not clickable', codeLineHasLink, 0);
+
+// ATX closing hashes are syntax, not content.
+const closingHeading = lines.find((l) => (l.text ?? '').includes('Closing'));
+check('closing hashes are hidden', closingHeading?.text, 'Closing hashes');
+
+// Double-backtick code spans: hide the whole delimiter run, not one tick, and
+// allow shorter backtick runs inside the content.
+const doubleCodeLine = lines.find((l) => l.text.includes('Double'));
+check(
+  'double-backtick span renders its content',
+  doubleCodeLine?.text,
+  'Double code span and inner a ` b tick.'
+);
+
+// Link destinations with one balanced paren pair must not leak a trailing `)`.
+const wikiLine = lines.find((l) => l.text.includes('wiki'));
+check('link with parentheses in the URL keeps only its label', wikiLine?.text, 'A wiki link.');
+if (wikiLine?.text.includes('https://') || wikiLine?.text.includes(')')) {
+  failures.push(`paren URL leaked into the preview: ${wikiLine?.text}`);
+}
+
+// Chosen behaviour: `---` directly under a paragraph is treated as a
+// thematic break, not a setext H2 (see blocks/hr.ts). Pinned so nobody
+// "fixes" the rule without a product decision.
+const setextPara = lines.find((l) => l.text.includes('Setext paragraph'));
+check(
+  'setext-looking paragraph stays a paragraph',
+  setextPara?.cls.includes('ty-heading'),
+  false
+);
+const hrWidgets = await page.evaluate(
+  () => document.querySelectorAll('.ty-hr').length
+);
+check('a bare --- under text renders as a rule', hrWidgets, 1);
+
+// Angle-bracket destinations may contain spaces; the widget must still build.
+const angleImage = await page.evaluate(
+  () => document.querySelectorAll('.ty-image img').length
+);
+check('angle-bracket image renders', angleImage >= 1, true);
+
 // Typography is owned by src/styles/editor.css; a CM theme rule must not
 // quietly override it. Body is serif, headings are sans.
 const typography = await page.evaluate(() => {
@@ -115,9 +196,23 @@ if (!typography.heading || !/sans-serif|-apple-system|system-ui/i.test(typograph
   console.log('ok - headings use the sans stack');
 }
 
-const quotes = lines.filter((l) => l.cls.includes('ty-quote'));
-check('quote line is styled', quotes.length, 1);
-check('quote marker is hidden in preview', quotes[0]?.text, 'quoted line');
+const quoteRows = lines.filter((l) => l.cls.includes('ty-quote'));
+const plainQuote = quoteRows.find((l) => l.text.includes('quoted line'));
+check('quote line is styled', !!plainQuote, true);
+check('quote marker is hidden in preview', plainQuote?.text, 'quoted line');
+
+// Nested markers all hide (one tinted row, no depth indent).
+const nestedQuote = quoteRows.find((l) => l.text.includes('nested'));
+check('nested quote markers all hide', nestedQuote?.text, 'nested quote');
+
+// Documented limitation: a list marker after the quote stays raw; styling it
+// would need gutters that don't fight the quote's left inset.
+const quotedList = quoteRows.find((l) => l.text.includes('item'));
+check(
+  'list marker inside a quote stays raw (documented)',
+  quotedList?.text,
+  '- item'
+);
 
 const hasImageWidget = await page.evaluate(
   () => document.querySelectorAll('.ty-image').length >= 1

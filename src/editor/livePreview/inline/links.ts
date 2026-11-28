@@ -31,6 +31,14 @@ export function buildLinks(line: Line, ctx: LineContext): PendingDeco[] {
       to: end,
       deco: Decoration.replace({})
     });
+    // Mark the label itself so `linkClick` can hit-test the rendered span.
+    if (closeBracket > 1) {
+      out.push({
+        from: start + 1,
+        to: start + closeBracket,
+        deco: Decoration.mark({ class: 'ty-link' })
+      });
+    }
     claimSpan(ctx, start, end);
   }
 

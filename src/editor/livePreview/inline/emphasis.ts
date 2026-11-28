@@ -39,14 +39,15 @@ function findMarkers(text: string): Marker[] {
     const to = from + m[0].length;
     const prev = text[from - 1];
     const next = text[to];
-    // `_` is only an emphasis delimiter between words boundaries.
-    const wordBoundary = !m[0].startsWith('_') || (!isWord(prev) && !isWord(next));
+    const underscore = m[0].startsWith('_');
     markers.push({
       from,
       to,
       text: m[0],
-      canOpen: !isSpace(next) && (!m[0].startsWith('_') || !isWord(prev)),
-      canClose: !isSpace(prev) && (!m[0].startsWith('_') || !isWord(next)) && wordBoundary
+      // `_` is only a delimiter at a word boundary: it may not open right
+      // after a word character, nor close right before one.
+      canOpen: !isSpace(next) && (!underscore || !isWord(prev)),
+      canClose: !isSpace(prev) && (!underscore || !isWord(next))
     });
   }
   return markers;

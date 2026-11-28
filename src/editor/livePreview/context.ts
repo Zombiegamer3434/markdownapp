@@ -32,7 +32,9 @@ export interface FenceLineContext extends LineContext {
 /* ---- Block syntax ---- */
 
 export const HEADING_RE = /^(#{1,6})\s/;
-export const QUOTE_RE = /^\s*>\s?/;
+// One or more nested quote markers (`>`, `>>`, `> >`). Nesting depth is not
+// rendered as indentation; every marker run collapses into one tinted row.
+export const QUOTE_RE = /^(?:[ \t]*>[ \t]?)+/;
 export const FENCE_OPEN_RE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
 export const FENCE_CLOSE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 export const HR_RE = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
@@ -48,8 +50,13 @@ export const ORDERED_RE = /^([ \t]*)(\d{1,9})([.)])([ \t]+)/;
 // Global regexes are only iterated with `String.prototype.matchAll`, which
 // clones the pattern and never mutates the shared `lastIndex`.
 export const IMAGE_RE = /!\[([^\]]*)\]\(([^)]*)\)/g;
-export const LINK_RE = /\[([^\]]*)\]\([^)]*\)/g;
-export const INLINE_CODE_RE = /`([^`]+?)`/g;
+// Destination may contain one balanced pair of parentheses (e.g. Wikipedia
+// `Foo_(bar)` URLs) and backslash escapes; deeper nesting is not supported.
+export const LINK_RE = /\[([^\]]*)\]\(((?:[^()\\]|\\.|\([^()]*\))*)\)/g;
+// CommonMark code spans are delimited by runs of *equal* backtick length, so
+// ``code`` and `code` are different spans. The content may contain shorter
+// backtick runs (``a ` b``).
+export const INLINE_CODE_RE = /(`+)([\s\S]+?)\1/g;
 export const EMPHASIS_RE = /(\*\*|__|\*|_|~~)/g;
 
 /** Build a line decoration, optionally with a hanging indent. */
@@ -88,8 +95,14 @@ export function activeLinesKey(state: EditorState): string {
 }
 
 export function findImageSource(raw: string): string {
+  const trimmed = raw.trim();
+  // An angle-bracketed destination may contain spaces and is taken verbatim.
+  if (trimmed.startsWith('<')) {
+    const close = trimmed.indexOf('>');
+    return close > 1 ? trimmed.slice(1, close) : trimmed;
+  }
   // Drop an optional `"title"` / `'title'` suffix.
-  return raw.trim().replace(/[ \t]+(?:"[^"]*"|'[^']*')[ \t]*$/, '').trim();
+  return trimmed.replace(/[ \t]+(?:"[^"]*"|'[^']*')[ \t]*$/, '').trim();
 }
 
 export function overlapsClaimed(

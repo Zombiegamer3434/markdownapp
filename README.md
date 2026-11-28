@@ -79,8 +79,22 @@ duti -s com.markdownapp.whisper md all
 
 ## Structure
 
-- `src/App.svelte` — shell + file wiring
-- `src/lib/editor.ts` — CM6 setup + livePreview plugin
-- `src/lib/smoothCursor.ts/.css` — smooth caret
-- `src/lib/tauriFile.ts` — Tauri dialog/invoke helpers (no-op in browser)
-- `src-tauri/src/main.rs` — `open_file`/`save_file` commands + native menus
+- `src/App.svelte` — shell composition + editor lifecycle
+- `src/app/` — stores, Tabs, Titlebar, Statusbar, shortcut registry
+- `src/editor/` — CodeMirror internals
+  - `livePreview/` — one rule per file (`inline/*`, `blocks/*`)
+  - `cursor/` — smooth caret
+  - `extensions/` — formatting, task toggle, link click
+- `src/files/` — dialogs, invoke, open-with, menu events, external links
+- `src/styles/` — tokens, shell, editor, widgets
+- `src/settings/` — persisted zoom/theme
+- `src/lib/editor.ts` — editor bootstrap (composes the pieces above)
+- `src-tauri/src/` — `menu`, `open`, `state`, `commands/file` (thin Rust shell)
+- `scripts/verify-*.mjs` — headless Playwright regression checks
+
+## Known limitations
+
+- Undo history resets when switching tabs (each tab gets a fresh history).
+- Unsaved work is only protected by the close prompt; there is no session restore.
+- Autosave overwrites the file without checking for external edits.
+- Tables render markdown source per row: inline markup inside cells stays literal.

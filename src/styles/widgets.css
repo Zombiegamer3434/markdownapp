@@ -12,16 +12,25 @@
   overflow: hidden;
 }
 
-/* Every row inside a fence shares one continuous code surface. */
+/* Every row inside a fence shares one continuous code surface. Line-height
+   tracks the editor (not a hard-coded 1.6) so entering/leaving the block never
+   changes row height; font-size is the only thing that makes code rows shorter
+   than prose rows. */
 .cm-line.ty-codeblock {
   font-family: var(--mono);
   font-size: 0.88em;
-  line-height: 1.6;
+  line-height: var(--editor-line-height, 1.75);
   background: var(--code-bg);
   color: var(--fg);
   padding-left: 16px !important;
   padding-right: 16px !important;
   tab-size: 2;
+}
+
+/* editor.css clears the caret line's tint with `background: transparent
+   !important`; restate the code surface so the active row never goes plain. */
+.cm-line.ty-codeblock.cm-activeLine {
+  background: var(--code-bg) !important;
 }
 
 .cm-line.ty-codeblock-first {
@@ -82,10 +91,27 @@
   cursor: pointer;
 }
 
-/* Ordered markers stay visible; a hanging indent aligns wrapped text. */
+/* Ordered markers stay in the source text. A fixed inline-block column makes
+   the content start identical for `1.` and `10.`; because the source indent is
+   never hidden, the caret's raw line (which skips preview decorations) lines up
+   with its previewed neighbours too. The hanging indent for wrapped rows only
+   needs the width of the literal spaces: 0.318em is one space in the editor's
+   serif stack at the 16px base size. */
 .cm-line.ty-ordered {
-  padding-left: calc(var(--ty-indent, 0) * 0.5em + 2.1em) !important;
-  text-indent: -2.1em;
+  padding-left: calc(var(--ty-indent, 0) * 0.318em + 1.95em) !important;
+  text-indent: calc(var(--ty-indent, 0) * -0.318em - 1.95em);
+}
+
+.ty-ordered-marker {
+  display: inline-block;
+  /* Wide enough for `1.` through `10.` in the serif stack; longer markers
+     grow instead of overlapping the content. */
+  min-width: 1.95em;
+  /* The line's negative text-indent is inherited into the inline-block and
+     would pull the marker glyph out of its own column. */
+  text-indent: 0;
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---- GFM tables (styled source, not a full grid) ---- */
@@ -196,4 +222,14 @@
 
 .ty-image-broken {
   display: none;
+}
+
+/* ---- Link labels ---- */
+
+/* `inline/links.ts` marks the label so Cmd/Ctrl+click can hit-test it. */
+.ty-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }

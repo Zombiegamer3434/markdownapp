@@ -1,15 +1,23 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
   import { get } from 'svelte/store';
-  import { createEditor, defaultContent } from './lib/editor';
+  import {
+    createEditor,
+    defaultContent,
+    findNextMatch,
+    findPreviousMatch,
+    openFind
+  } from './lib/editor';
   import {
     openMarkdownFile,
+    pickSavePath,
     saveMarkdownFile,
-    saveMarkdownFileAs,
     onMenuEvent,
     takePendingFile,
     onOpenPath,
     readMarkdownFile,
+    installCloseGuard,
+    tauriInvoke,
     isTauri
   } from './files';
   import { convertFileSrc } from '@tauri-apps/api/core';
@@ -33,6 +41,7 @@
     closeDoc,
     displayName,
     fileName,
+    findDocById,
     findDocByPath,
     focusMode,
     openDocs,
@@ -41,6 +50,7 @@
     wordCount,
     zoomHint,
     zoomLevel,
+    statusMessage,
     type Doc
   } from './app/stores';
   import { get as getSettings, subscribe as subscribeSettings, type UiSettings } from './settings/store';
@@ -52,9 +62,13 @@
   } from './app/shortcuts';
 
   interface TabsTestApi {
-    openDoc(name: string, content: string): Promise<number>;
+    openDoc(name: string, content: string, path?: string | null): Promise<number>;
     selectTab(index: number): Promise<void>;
     closeTab(index: number): Promise<void>;
+    /** True while a dirty tab has no path, i.e. quitting would lose work. */
+    hasUnsaveable(): boolean;
+    /** Text currently inside the single EditorView, not the store copy. */
+    editorText(): string;
     state(): { activeIndex: number; docs: Doc[] };
   }
 
@@ -76,13 +90,34 @@
   let inTauri = false;
   let unlistens: Array<() => void> = [];
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
-  let saveInFlight: Promise<void> | null = null;
+  /** Resolves to whether the disk write succeeded; null while idle. */
+  let saveInFlight: Promise<boolean> | null = null;
   let saveQueued = false;
   let zoomHintTimer: ReturnType<typeof setTimeout> | undefined;
+  let statusTimer: ReturnType<typeof setTimeout> | undefined;
   let suppressChange = false;
   let historyResetAttached = false;
+  /** Set once the component is torn down so late async work cannot re-arm. */
+  let disposed = false;
+  /** Serialises tab operations so two rapid switches cannot interleave. */
+  let tabQueue: Promise<void> = Promise.resolve();
 
   $: if (typeof document !== 'undefined') document.title = $displayName;
+
+  /** Statusbar notice; `error` tints it. Auto-hides after 4s. */
+  function notify(text: string, error = false): void {
+    if (disposed) return;
+    statusMessage.set({ text, error });
+    if (statusTimer) clearTimeout(statusTimer);
+    statusTimer = setTimeout(() => statusMessage.set(null), 4000);
+  }
+
+  /** Run a tab mutation after the previous one settles, success or failure. */
+  function serialise(task: () => Promise<void>): Promise<void> {
+    const run = tabQueue.then(task, task);
+    tabQueue = run.catch(() => undefined);
+    return run;
+  }
 
   function count(text: string): void {
     charCount.set(text.length);
@@ -106,21 +141,28 @@
   }
 
   /** Save the active tab, but only when it has a path and we are in Tauri. */
-  async function persistActive(): Promise<void> {
+  async function persistActive(): Promise<boolean> {
     const index = get(activeIndex);
     const doc = get(openDocs)[index];
-    if (!doc?.path || !inTauri) return;
+    if (!doc?.path || !inTauri) return true;
 
     const path = doc.path;
-    const text = getText();
+    const text = doc.content;
     try {
       await saveMarkdownFile(path, text);
-      // The user may have switched while the disk write was in flight.
-      if (get(openDocs)[index]?.path === path) {
-        updateDoc(index, { content: text, dirty: false });
+      // The user may have kept typing (or switched) while the write was in
+      // flight. Never overwrite newer store content with the stale snapshot;
+      // only clear the dirty flag when it still matches what hit the disk.
+      const at = findDocById(doc.id);
+      const current = at >= 0 ? get(openDocs)[at] : undefined;
+      if (current?.path === path && current.content === text) {
+        updateDoc(at, { dirty: false });
       }
+      return true;
     } catch (e) {
       console.error('autosave failed', e);
+      notify(`Could not autosave ${fileName(path)}`, true);
+      return false;
     }
   }
 
@@ -148,14 +190,35 @@
     }, 800);
   }
 
-  /** Flush a pending debounce (and any in-flight write) before leaving a tab. */
-  async function flushAutosave(): Promise<void> {
-    if (saveTimer) {
-      clearTimeout(saveTimer);
-      saveTimer = undefined;
-      queueSave();
+  function clearSaveTimer(): void {
+    if (!saveTimer) return;
+    clearTimeout(saveTimer);
+    saveTimer = undefined;
+  }
+
+  /**
+   * Flush a pending debounce (and any in-flight write) before leaving a tab.
+   * Resolves to `false` if any write failed, so callers can refuse to discard
+   * work on a reload or a close.
+   */
+  async function flushAutosave(): Promise<boolean> {
+    let ok = true;
+    // Edits during a write schedule another debounce, so re-check after every
+    // await instead of draining only the queue that existed on entry.
+    while (saveTimer || saveInFlight) {
+      if (saveTimer) {
+        clearSaveTimer();
+        queueSave();
+      }
+      const pending = saveInFlight;
+      if (!pending) break;
+      ok = (await pending.catch(() => false)) && ok;
     }
-    while (saveInFlight) await saveInFlight;
+    // Anything still dirty after the queue drained has a path but never made
+    // it to disk (a failed write, or no Tauri backend), so it must not be
+    // treated as safely saved just because it has a path.
+    if (ok && get(openDocs).some((doc) => doc.dirty && doc.path !== null)) ok = false;
+    return ok;
   }
 
   /** Remember caret and scroll for the tab currently in the view. */
@@ -206,8 +269,35 @@
     });
   }
 
-  /** Persist the outgoing tab, then load the incoming one. */
+  /**
+   * Run a tab mutation after the previous one settles. Callers pass a stable
+   * tab id so an index captured before the queue drains cannot point at a
+   * different document by the time the task runs.
+   */
+  async function enqueueTab(task: () => Promise<void>): Promise<void> {
+    if (disposed) return;
+    try {
+      await serialise(task);
+    } catch (e) {
+      console.error('tab operation failed', e);
+      notify('Could not update the open tabs', true);
+    }
+  }
+
+  function hasUnsaveable(): boolean {
+    return get(openDocs).some((doc) => doc.dirty && doc.path === null);
+  }
+
   async function selectTab(index: number): Promise<void> {
+    const id = get(openDocs)[index]?.id;
+    if (id === undefined) return;
+    await enqueueTab(async () => {
+      const at = findDocById(id);
+      if (at >= 0) await switchTab(at);
+    });
+  }
+
+  async function switchTab(index: number): Promise<void> {
     if (index < 0 || index >= get(openDocs).length) return;
     const current = get(activeIndex);
     if (index === current) {
@@ -217,6 +307,9 @@
 
     captureViewState(current);
     await flushAutosave();
+    // Re-resolve after the await: another queued operation cannot run here,
+    // but a closed tab would otherwise leave a dangling index.
+    if (index >= get(openDocs).length) return;
     setActive(index);
     loadActive(index);
     view?.focus();
@@ -229,17 +322,44 @@
     await selectTab(next);
   }
 
-  async function handleOpen(): Promise<void> {
-    const res = await openMarkdownFile();
-    if (!res) return;
-    await openDocument(res.path, res.contents);
+  /**
+   * Blank document in a new tab. The pristine-Untitled reuse in `openDocument`
+   * is deliberately not used here: asking for a new tab must never replace the
+   * buffer the user already has open.
+   */
+  async function newTab(): Promise<void> {
+    await enqueueTab(async () => {
+      const index = addDoc({
+        path: null,
+        name: 'Untitled.md',
+        content: defaultContent,
+        dirty: false
+      });
+      await switchTab(index);
+    });
   }
 
-  /** Open into an existing tab, or reuse a pristine Untitled tab. */
+  async function handleOpen(): Promise<void> {
+    await enqueueTab(async () => {
+      try {
+        const res = await openMarkdownFile();
+        if (!res) return;
+        await openDocument(res.path, res.contents);
+      } catch (e) {
+        console.error('open dialog failed', e);
+        notify('Could not open the document', true);
+      }
+    });
+  }
+
+  /**
+   * Open into an existing tab, or reuse a pristine Untitled tab.
+   * Must run inside the tab queue; it switches directly instead of enqueuing.
+   */
   async function openDocument(path: string, contents: string): Promise<void> {
     const existing = findDocByPath(path);
     if (existing >= 0) {
-      await selectTab(existing);
+      await switchTab(existing);
       return;
     }
 
@@ -267,56 +387,112 @@
     }
 
     const index = addDoc({ path, name, content: contents, dirty: false });
-    await selectTab(index);
+    await switchTab(index);
     view?.focus();
   }
 
   async function openPath(path: string): Promise<void> {
-    const existing = findDocByPath(path);
-    if (existing >= 0) {
-      await selectTab(existing);
+    await enqueueTab(async () => {
+      const existing = findDocByPath(path);
+      if (existing >= 0) {
+        await switchTab(existing);
+        return;
+      }
+      try {
+        const contents = await readMarkdownFile(path);
+        await openDocument(path, contents);
+      } catch (e) {
+        console.error('failed to open', path, e);
+        notify(`Could not open ${fileName(path)}`, true);
+      }
+    });
+  }
+
+  /**
+   * Record a successful write. The text that hit the disk may be older than
+   * what is in the store if the user typed during the dialog/write, so keep
+   * the newer content and leave the tab dirty in that case.
+   */
+  function markSaved(id: number, path: string, text: string): void {
+    const at = findDocById(id);
+    if (at < 0) return;
+    const current = get(openDocs)[at];
+    const changed = current ? current.content !== text : false;
+    updateDoc(at, { path, name: fileName(path), dirty: changed });
+    if (changed && get(activeIndex) === at) scheduleAutosave();
+  }
+
+  /** Ask for a destination, refuse a duplicate path, then write the document. */
+  async function saveAsDoc(id: number): Promise<void> {
+    const initial = findDocById(id);
+    if (initial < 0) return;
+    const next = await pickSavePath(get(openDocs)[initial]?.name ?? 'Untitled.md');
+    if (!next) return;
+
+    const at = findDocById(id);
+    if (at < 0) return;
+
+    // Two tabs on one path would silently fork the file; refuse before writing.
+    const clash = findDocByPath(next);
+    if (clash >= 0 && clash !== at) {
+      notify(`${fileName(next)} is already open in another tab`, true);
       return;
     }
-    try {
-      const contents = await readMarkdownFile(path);
-      await openDocument(path, contents);
-    } catch (e) {
-      console.error('failed to open', path, e);
-    }
+
+    const text = get(openDocs)[at].content;
+    await saveMarkdownFile(next, text);
+    markSaved(id, next, text);
   }
 
   async function handleSave(): Promise<void> {
     const index = get(activeIndex);
     const doc = get(openDocs)[index];
     if (!doc) return;
-    if (saveTimer) {
-      clearTimeout(saveTimer);
-      saveTimer = undefined;
-    }
+    clearSaveTimer();
+    if (!inTauri) return;
 
-    const text = getText();
-    const next = await saveMarkdownFile(doc.path, text);
-    if (next) {
-      updateDoc(index, { path: next, name: fileName(next), content: text, dirty: false });
+    try {
+      // Let any debounced/in-flight autosave finish first so two writes cannot
+      // race to the same path out of order.
+      await flushAutosave();
+      if (!doc.path) {
+        await saveAsDoc(doc.id);
+        return;
+      }
+      const text = doc.content;
+      await saveMarkdownFile(doc.path, text);
+      markSaved(doc.id, doc.path, text);
+    } catch (e) {
+      console.error('save failed', e);
+      notify(`Could not save ${doc.name}`, true);
     }
   }
 
   async function handleSaveAs(): Promise<void> {
     const index = get(activeIndex);
-    if (!get(openDocs)[index]) return;
-    if (saveTimer) {
-      clearTimeout(saveTimer);
-      saveTimer = undefined;
-    }
+    const doc = get(openDocs)[index];
+    if (!doc) return;
+    clearSaveTimer();
+    if (!inTauri) return;
 
-    const text = getText();
-    const next = await saveMarkdownFileAs(text);
-    if (next) {
-      updateDoc(index, { path: next, name: fileName(next), content: text, dirty: false });
+    try {
+      await saveAsDoc(doc.id);
+    } catch (e) {
+      console.error('save-as failed', e);
+      notify('Could not save the document', true);
     }
   }
 
   async function closeTab(index: number): Promise<void> {
+    const id = get(openDocs)[index]?.id;
+    if (id === undefined) return;
+    await enqueueTab(async () => {
+      const at = findDocById(id);
+      if (at >= 0) await closeTabNow(at);
+    });
+  }
+
+  async function closeTabNow(index: number): Promise<void> {
     const docs = get(openDocs);
     if (index < 0 || index >= docs.length) return;
 
@@ -326,14 +502,17 @@
       await flushAutosave();
     }
 
-    const doc = get(openDocs)[index];
+    // Re-resolve: flushing can await a disk write.
+    const at = get(openDocs).findIndex((doc) => doc.id === docs[index]?.id);
+    if (at < 0) return;
+    const doc = get(openDocs)[at];
     if (doc?.dirty) {
       // A headless/host view without a dialog leaves the tab untouched.
       if (typeof confirm !== 'function') return;
       if (!confirm(`"${doc.name}" has unsaved changes. Close without saving?`)) return;
     }
 
-    closeDoc(index);
+    closeDoc(at);
     const remaining = get(openDocs);
 
     if (remaining.length === 0) {
@@ -343,7 +522,7 @@
       return;
     }
 
-    if (index === previousActive) {
+    if (at === previousActive) {
       loadActive(get(activeIndex));
     }
   }
@@ -351,13 +530,18 @@
   function installTestApi(): void {
     if (!import.meta.env.DEV) return;
     testWindow().__whisperTabs = {
-      openDoc: async (name, content) => {
-        const index = addDoc({ path: null, name, content, dirty: false });
-        await selectTab(index);
+      openDoc: async (name, content, path = null) => {
+        let index = -1;
+        await enqueueTab(async () => {
+          index = addDoc({ path, name, content, dirty: false });
+          await switchTab(index);
+        });
         return index;
       },
       selectTab,
       closeTab,
+      hasUnsaveable,
+      editorText: getText,
       state: () => ({ activeIndex: get(activeIndex), docs: get(openDocs) })
     };
   }
@@ -377,10 +561,21 @@
   }
 
   const actions: ShortcutHandlers = {
+    'new-tab': () => void newTab(),
     open: () => void handleOpen(),
     save: () => void handleSave(),
     'save-as': () => void handleSaveAs(),
-    find: () => console.debug('[shortcuts] Find is not implemented yet'),
+    // The shell claims Mod+F before CodeMirror's search keymap sees it, so
+    // opening the panel here is the only path (never both).
+    find: () => {
+      if (view) openFind(view);
+    },
+    'find-next': () => {
+      if (view) findNextMatch(view);
+    },
+    'find-prev': () => {
+      if (view) findPreviousMatch(view);
+    },
     'close-tab': () => void closeTab(get(activeIndex)),
     'next-tab': () => void cycleTab(1),
     'prev-tab': () => void cycleTab(-1),
@@ -400,15 +595,61 @@
 
   /** Native menu ids share the shortcut action ids, so there is one code path. */
   const menuBindings: ReadonlyArray<readonly [string, ShortcutAction]> = [
+    ['menu-new', 'new-tab'],
+    ['menu-new-tab', 'new-tab'],
     ['menu-open', 'open'],
     ['menu-save', 'save'],
     ['menu-save-as', 'save-as'],
+    ['menu-close-tab', 'close-tab'],
+    ['menu-find', 'find'],
+    ['menu-find-next', 'find-next'],
+    ['menu-find-prev', 'find-prev'],
     ['menu-zoom-in', 'zoom-in'],
     ['menu-zoom-out', 'zoom-out'],
     ['menu-zoom-reset', 'zoom-reset']
   ];
 
+  /** Reload is a destructive action: flush first, and refuse to drop unsaved work. */
+  async function reloadSafely(): Promise<void> {
+    const flushed = await flushAutosave();
+    // A failed disk write is as dangerous as an untitled dirty tab.
+    const unsaved = !flushed || hasUnsaveable();
+    if (unsaved && typeof confirm === 'function' && !confirm('Reload and lose unsaved changes?')) {
+      return;
+    }
+    location.reload();
+  }
+
+  /**
+   * Quit through the backend. The close guard only covers the window button;
+   * Cmd+Q arrives as `menu-quit` and the OS quit path as `quit-requested`, so
+   * both run this same flush-and-confirm logic before `quit_app` ends the app.
+   */
+  async function quitSafely(): Promise<void> {
+    let flushed = true;
+    try {
+      flushed = await flushAutosave();
+    } catch (e) {
+      // A throwing flush must not turn into an unguarded quit.
+      console.error('quit flush failed', e);
+      flushed = false;
+    }
+    const unsaved = !flushed || hasUnsaveable();
+    if (unsaved && !window.confirm('This document has unsaved changes. Quit without saving?')) {
+      return;
+    }
+    // Browser dev has no app to quit; the flush above is all it needs.
+    if (!inTauri) return;
+    try {
+      await tauriInvoke('quit_app');
+    } catch (e) {
+      console.error('quit failed', e);
+      notify('Could not quit the app', true);
+    }
+  }
+
   onMount(() => {
+    disposed = false;
     inTauri = isTauri();
     historyResetAttached = false;
     const unsubscribeSettings = subscribeSettings(applySettings);
@@ -434,20 +675,47 @@
 
     installTestApi();
 
-    (async () => {
-      const menuUnlistens = await Promise.all(
-        menuBindings.map(([event, action]) => onMenuEvent(event, () => actions[action]()))
-      );
-      unlistens = [
-        ...menuUnlistens,
-        await onMenuEvent('menu-reload', () => location.reload()),
-        await onOpenPath((path) => void openPath(path))
-      ];
+    // Listener installation is async (dynamic imports). Collect the cleanups
+    // locally and only publish them once every await has settled, so a teardown
+    // that happens meanwhile can still remove everything.
+    void (async () => {
+      try {
+        const cleanups: Array<() => void> = await Promise.all(
+          menuBindings.map(([event, action]) => onMenuEvent(event, () => actions[action]()))
+        );
+        cleanups.push(await onMenuEvent('menu-reload', () => void reloadSafely()));
+        // Cmd+Q and the OS/Dock quit request share the close guard's logic.
+        cleanups.push(await onMenuEvent('menu-quit', () => void quitSafely()));
+        cleanups.push(await onMenuEvent('quit-requested', () => void quitSafely()));
+        cleanups.push(await onOpenPath((path) => void openPath(path)));
 
-      // Cold start via double-click / "Open With Whisper": the OS handed us a
-      // path before the UI existed.
-      const pending = await takePendingFile();
-      if (pending) await openPath(pending);
+        // Quitting must flush debounced saves and stop on unsaveable work.
+        try {
+          cleanups.push(
+            await installCloseGuard({
+              hasUnsaveable,
+              flush: flushAutosave
+            })
+          );
+        } catch (e) {
+          console.error('close guard unavailable', e);
+          notify('Close protection is unavailable', true);
+        }
+
+        if (disposed) {
+          cleanups.forEach((fn) => fn());
+          return;
+        }
+        unlistens = cleanups;
+
+        // Cold start via double-click / "Open With Whisper": the OS handed us a
+        // path before the UI existed.
+        const pending = await takePendingFile();
+        if (!disposed && pending) await openPath(pending);
+      } catch (e) {
+        console.error('failed to install app listeners', e);
+        notify('Some shortcuts and menu actions are unavailable', true);
+      }
     })();
 
     const uninstallShortcuts = installShortcuts(actions);
@@ -466,9 +734,13 @@
   });
 
   onDestroy(() => {
+    disposed = true;
     if (saveTimer) clearTimeout(saveTimer);
     if (zoomHintTimer) clearTimeout(zoomHintTimer);
+    if (statusTimer) clearTimeout(statusTimer);
     unlistens.forEach((fn) => fn());
+    unlistens = [];
+    statusMessage.set(null);
     view?.destroy();
     view = undefined;
     if (import.meta.env.DEV && testWindow().__whisperTabs) delete testWindow().__whisperTabs;

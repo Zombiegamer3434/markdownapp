@@ -49,7 +49,8 @@
 .editor-wrap {
   flex: 1 1 auto;
   overflow-y: auto;
-  overflow-x: hidden;
+  /* Wide tables are fixed-width rows; let them scroll instead of clipping. */
+  overflow-x: auto;
   display: flex;
   justify-content: center;
 }
