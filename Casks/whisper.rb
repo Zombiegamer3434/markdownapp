@@ -1,10 +1,10 @@
 cask "whisper" do
-  version "0.3.3"
-  sha256 "10a1cf585ca2b35a46ddd293b45a2c64f483d3b044b886d502af0befb855578f"
+  version "0.3.6"
+  sha256 "dd7fc8716033539cd38ad4fd9a61267c7601b09d9d0388bfc499a15bd3afcae0"
 
   # Versioned asset, never `latest`: the checksum must keep matching the file
   # long after a newer release exists.
-  url "https://github.com/Zombiegamer3434/markdownapp/releases/download/v0.3.3/Whisper.dmg"
+  url "https://github.com/Zombiegamer3434/markdownapp/releases/download/v0.3.6/Whisper.dmg"
   name "Whisper"
   desc "Lightweight, Typora-like markdown editor with a smooth cursor"
   homepage "https://github.com/Zombiegamer3434/markdownapp"
