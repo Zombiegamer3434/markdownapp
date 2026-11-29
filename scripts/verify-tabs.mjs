@@ -131,8 +131,8 @@ check('closing tab plays an outro transition', await page.evaluate(() => window.
 check('remaining tab is the first document', await activeName(), 'Untitled.md');
 check('dirty tab prompted before closing', dialogs.length > 0, true);
 
-// The new-tab button lives outside the scrolling tablist so it never moves.
-const newTabButton = page.locator('.tabs-bar > button.tab-new');
+// The new-tab button sits inside the scroll viewport, right after the last tab.
+const newTabButton = page.locator('.tabs-scroll > button.tab-new');
 check('new tab button exists', await newTabButton.count(), 1);
 check('new tab button is visible', await newTabButton.isVisible(), true);
 check('new tab button title names the shortcut', await newTabButton.getAttribute('title'), 'New tab (⌘T)');
@@ -200,7 +200,7 @@ await page.waitForFunction(
 );
 check('Enter on the button adds one tab', await countTabs(), beforeEnter + 1);
 
-// Overflow: long names force horizontal scrolling inside .tabs only.
+// Overflow: long names force horizontal scrolling inside the shared viewport.
 const names = Array.from({ length: 14 }, (_, i) => `overflowing-document-with-a-long-name-${i}.md`);
 await page.evaluate(async (names) => {
   for (const name of names) {
@@ -213,30 +213,35 @@ await page.waitForFunction(
   { timeout: 15000 }
 );
 const overflow = await page.evaluate(() => {
-  const strip = document.querySelector('.tabs');
-  const button = document.querySelector('.tabs-bar > button.tab-new');
-  if (!strip || !button) return null;
-  const rect = button.getBoundingClientRect();
+  const scroller = document.querySelector('.tabs-scroll');
+  if (!scroller) return null;
   return {
-    scrolls: strip.scrollWidth > strip.clientWidth,
-    buttonRight: rect.right,
-    buttonLeft: rect.left,
-    viewport: window.innerWidth
+    scrolls: scroller.scrollWidth > scroller.clientWidth,
+    scrollLeft: scroller.scrollLeft
   };
 });
 check('the tab strip overflows horizontally', overflow?.scrolls, true);
-check('new tab button stays inside the viewport', (overflow?.buttonRight ?? Infinity) <= (overflow?.viewport ?? 0), true);
+check('the strip starts at the left edge', overflow?.scrollLeft, 0);
 
 await page.evaluate(() => {
-  const strip = document.querySelector('.tabs');
-  if (strip) strip.scrollLeft = strip.scrollWidth;
+  const scroller = document.querySelector('.tabs-scroll');
+  if (scroller) scroller.scrollLeft = scroller.scrollWidth;
 });
-check('new tab button is still visible at the end of the scroll', await newTabButton.isVisible(), true);
-const afterScroll = await newTabButton.boundingBox();
-check('new tab button keeps its position while tabs scroll',
-  afterScroll !== null && newTabBox !== null && Math.abs(afterScroll.x - newTabBox.x) < 1,
+check('new tab button is visible after scrolling to the end', await newTabButton.isVisible(), true);
+const adjacency = await page.evaluate(() => {
+  const lastTab = [...document.querySelectorAll('.tab')].at(-1);
+  const button = document.querySelector('.tabs-scroll > button.tab-new');
+  if (!lastTab || !button) return null;
+  const t = lastTab.getBoundingClientRect();
+  const b = button.getBoundingClientRect();
+  return { gap: Math.round(b.left - t.right), insideViewport: b.left >= 0 && b.right <= innerWidth };
+});
+check(
+  'new tab button sits immediately after the last tab',
+  adjacency !== null && adjacency.gap >= 0 && adjacency.gap <= 12,
   true
 );
+check('new tab button is inside the viewport at max scroll', adjacency?.insideViewport, true);
 
 // The dirty-close prompt (now the confirm helper) must honour a decline.
 await page.evaluate(() => {
@@ -393,7 +398,7 @@ check('renaming onto another untitled tab name is rejected', await hasTab('notes
 check('the collision reports an error', (await statusError())?.includes('already open'), true);
 
 const beforeRenameNewTab = await countTabs();
-await page.locator('.tabs-bar > button.tab-new').click();
+await page.locator('.tabs-scroll > button.tab-new').click();
 await page.waitForFunction(
   (n) => document.querySelectorAll('.tab').length === n + 1,
   beforeRenameNewTab,

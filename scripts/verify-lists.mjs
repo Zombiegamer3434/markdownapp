@@ -152,6 +152,9 @@ function measureLines() {
           cls: line.className,
           markerX: marker >= 0 ? chars[marker].x : null,
           contentX: content ? content.x : null,
+          // Advance width of the leading digit: equal across rows iff the font
+          // is using tabular figures (which is what keeps content aligned).
+          digitAdvance: chars.length > 1 ? chars[1].x - chars[0].x : null,
           // Width of the raw marker plus its trailing space, in px.
           markerWidth:
             marker >= 0 && content ? content.x - chars[marker].x : null
@@ -165,6 +168,23 @@ function spread(values) {
   const valid = values.filter((v) => typeof v === 'number');
   if (valid.length < 2) return Infinity;
   return Math.max(...valid) - Math.min(...valid);
+}
+
+/**
+ * Raw `1.` markers inherit the font's digit widths. With tabular figures the
+ * content column is identical; with proportional digits it can only be as
+ * aligned as the glyphs allow. Detect which mode the font is in instead of
+ * pretending macOS and Linux render the same width.
+ */
+function contentTolerance(rows, em) {
+  const advances = rows
+    .map((r) => r.digitAdvance)
+    .filter((v) => typeof v === 'number');
+  const tabular = advances.length >= 2 && spread(advances) <= 0.05;
+  if (!tabular) {
+    console.log('note: proportional digits in this font; content tolerance is 0.4em');
+  }
+  return tabular ? 1 : em * 0.4;
 }
 
 function isSingleDigit(row) {
@@ -201,7 +221,11 @@ check(
 );
 const singles = rows.filter(isSingleDigit);
 const double = rows.find(isMultiDigit);
-check('top fixture: single-digit content aligns', spread(singles.map((r) => r.contentX)) <= 1, true);
+check(
+  'top fixture: single-digit content aligns',
+  spread(singles.map((r) => r.contentX)) <= contentTolerance(singles, em),
+  true
+);
 check(
   'top fixture: `10.` marker starts in the same column',
   double !== undefined && Math.abs(double.markerX - singles[0].markerX) <= 1,
@@ -248,7 +272,8 @@ check('nested fixture top level: marker aligns', Math.abs(rows[0].markerX - rows
 check('nested fixture: nested markers align', spread(nestedLevel.map((r) => r.markerX)) <= 1, true);
 check(
   'nested fixture: nested content aligns',
-  spread(nestedLevel.map((r) => r.contentX)) <= 1.5,
+  spread(nestedLevel.map((r) => r.contentX)) <=
+    Math.max(1.5, contentTolerance(nestedLevel, em)),
   true
 );
 // Each hidden source space pulls the marker in by 0.5em, so a 3-space nested

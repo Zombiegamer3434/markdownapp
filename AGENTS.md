@@ -5,6 +5,11 @@ A lightweight, Typora-like markdown editor. Tauri 2 (Rust) + Svelte 5 + CodeMirr
 **Read this before touching code.** It exists so multiple agents can work in parallel
 without editing the same files.
 
+New to the repo? Read **[`AGENT_GUIDE.md`](AGENT_GUIDE.md)** first — it is the
+self-contained map: what the project is, where every kind of code lives, which files
+to open for a given task, how to run it, and the traps. This file holds the hard
+rules; the guide holds the orientation.
+
 ## Working agreement: delegate implementation
 
 Anything that needs more than a single small edit goes to a sub-agent with an

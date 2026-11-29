@@ -179,6 +179,10 @@
 .cm-line.ty-ordered {
   padding-left: calc(var(--ty-indent, 0) * 0.5em + 2.1em) !important;
   text-indent: -2.1em;
+  /* Os 1–9 have different widths in a proportional serif; tabular figures keep
+     their content start aligned where the font supports them. */
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
 }
 
 /* ---- GFM tables (styled source, not a full grid) ---- */

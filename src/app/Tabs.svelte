@@ -124,70 +124,73 @@
 </script>
 
 <!--
-  The strip is split in two: only `.tabs` scrolls, so the new-tab button stays
-  put when the tab row overflows. The button also sits outside the tablist
-  role, which is what keeps the list semantics valid.
+  The new-tab button follows the last tab inside the scroll viewport, like
+  Firefox: it moves and scrolls with the tabs instead of pinning to the right
+  edge. It stays outside the tablist role, which keeps the list semantics valid.
 -->
 <div class="tabs-bar">
-  <div class="tabs" role="tablist" aria-label="Open documents">
-    {#each $openDocs as doc, index (doc.id)}
-      <div
-        class="tab"
-        class:active={index === $activeIndex}
-        animate:flip={{ duration: motionDuration(180), easing: cubicInOut }}
-        in:fly={{ x: -10, duration: mounted ? motionDuration(180) : 0, easing: cubicInOut }}
-        out:fly={{ x: -8, duration: motionDuration(160), easing: cubicInOut }}
-        role="tab"
-        tabindex="0"
-        aria-selected={index === $activeIndex}
-        title={doc.path ?? doc.name}
-        on:click={() => activate(index)}
-        on:auxclick={(event) => middleClick(event, index)}
-        on:keydown={(event) => onKey(event, doc, index)}
-        on:dblclick={(event) => onDoubleClick(event, doc)}
-        on:pointerdown={onTabsPointerDown}
-      >
-        {#if renamingId === doc.id}
-          <input
-            class="tab-rename"
-            bind:this={renameInput}
-            bind:value={draft}
-            type="text"
-            spellcheck="false"
-            aria-label={`Rename ${doc.name}`}
-            on:keydown={onRenameKey}
-            on:blur={commitRename}
-            on:pointerdown|stopPropagation
-            on:click|stopPropagation
-            on:dblclick|stopPropagation
-          />
-        {:else}
-          <span class="tab-name">{doc.name}</span>
-        {/if}
-        {#if doc.dirty}
-          <span class="tab-dirty" title="Unsaved changes" aria-label="Unsaved changes"></span>
-        {/if}
-        <button
-          class="tab-close"
-          type="button"
-          title="Close"
-          aria-label={`Close ${doc.name}`}
-          on:click={(event) => closeTab(event, index)}
+  <div class="tabs-scroll">
+    <div class="tabs" role="tablist" aria-label="Open documents">
+      {#each $openDocs as doc, index (doc.id)}
+        <div
+          class="tab"
+          class:active={index === $activeIndex}
+          animate:flip={{ duration: motionDuration(180), easing: cubicInOut }}
+          in:fly={{ x: -10, duration: mounted ? motionDuration(180) : 0, easing: cubicInOut }}
+          out:fly={{ x: -8, duration: motionDuration(160), easing: cubicInOut }}
+          role="tab"
+          tabindex="0"
+          aria-selected={index === $activeIndex}
+          title={doc.path ?? doc.name}
+          on:click={() => activate(index)}
+          on:auxclick={(event) => middleClick(event, index)}
+          on:keydown={(event) => onKey(event, doc, index)}
+          on:dblclick={(event) => onDoubleClick(event, doc)}
+          on:pointerdown={onTabsPointerDown}
         >
-          ×
-        </button>
-      </div>
-    {/each}
+          {#if renamingId === doc.id}
+            <input
+              class="tab-rename"
+              bind:this={renameInput}
+              bind:value={draft}
+              type="text"
+              spellcheck="false"
+              aria-label={`Rename ${doc.name}`}
+              on:keydown={onRenameKey}
+              on:blur={commitRename}
+              on:pointerdown|stopPropagation
+              on:click|stopPropagation
+              on:dblclick|stopPropagation
+            />
+          {:else}
+            <span class="tab-name">{doc.name}</span>
+          {/if}
+          {#if doc.dirty}
+            <span class="tab-dirty" title="Unsaved changes" aria-label="Unsaved changes"></span>
+          {/if}
+          <button
+            class="tab-close"
+            type="button"
+            title="Close"
+            aria-label={`Close ${doc.name}`}
+            on:click={(event) => closeTab(event, index)}
+          >
+            ×
+          </button>
+        </div>
+      {/each}
+    </div>
+    <button
+      class="tab-new"
+      type="button"
+      title="New tab (⌘T)"
+      aria-label="New tab"
+      on:click={() => dispatch('new-tab', null)}
+    >
+      +
+    </button>
   </div>
-  <button
-    class="tab-new"
-    type="button"
-    title="New tab (⌘T)"
-    aria-label="New tab"
-    on:click={() => dispatch('new-tab', null)}
-  >
-    +
-  </button>
+  <div class="tabs-spacer" aria-hidden="true"></div>
 </div>
 
 <style>
@@ -203,16 +206,29 @@
     user-select: none;
   }
 
-  /* Only this row scrolls; the sibling button never leaves the viewport. */
-  .tabs {
+  /* Tabs and the new-tab button share one scroll viewport, so `+` sits right
+     after the last tab and scrolls with it (Firefox-style). */
+  .tabs-scroll {
     display: flex;
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     align-items: stretch;
-    gap: 2px;
     min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: thin;
+  }
+
+  .tabs {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: stretch;
+    gap: 2px;
+  }
+
+  /* Pushes the tab strip to the left instead of stretching it. */
+  .tabs-spacer {
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
   .tab {
@@ -347,6 +363,7 @@
     place-items: center;
     width: 26px;
     height: 26px;
+    margin: 0 2px;
     padding: 0;
     border: 0;
     border-radius: 6px;
