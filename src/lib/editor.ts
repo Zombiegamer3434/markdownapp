@@ -55,7 +55,7 @@ Type **bold**, *italic*, \`code\`, or a [link](https://example.com) and move the
 
 - Click a line to reveal its raw markdown.
 - Headings get bigger as the \`#\` markers hide.
-- Toggle **Focus** in the titlebar to dim other lines.
+- Toggle **View → Focus Mode** to dim other lines.
 
 \`\`\`ts
 const hello = (name: string) => \`hi \${name}\`;

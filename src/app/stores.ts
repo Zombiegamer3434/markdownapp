@@ -42,7 +42,7 @@ export const openFiles = derived(openDocs, ($docs) =>
   $docs.map((doc) => doc.path).filter((path): path is string => path !== null)
 );
 
-/* Compatibility exports: Titlebar reads these, and other shell widgets may too. */
+/* Compatibility exports: shell widgets read these directly. */
 export const activePath = derived(activeDoc, ($doc) => $doc?.path ?? null);
 export const dirty = derived(activeDoc, ($doc) => $doc?.dirty ?? false);
 
@@ -132,7 +132,7 @@ export const statusMessage = writable<{ text: string; error: boolean } | null>(n
 
 export const sidebarVisible = writable(false);
 
-/** Titlebar focus mode (dims every line except the active one). */
+/** Focus mode (dims every line except the active one). */
 export const focusMode = writable(false);
 
 /** Statusbar counters, fed by the editor's onChange handler. */

@@ -20,9 +20,7 @@
         "minHeight": 360,
         "resizable": true,
         "fullscreen": false,
-        "decorations": true,
-        "titleBarStyle": "Overlay",
-        "trafficLightPosition": { "x": 12, "y": 20 }
+        "decorations": true
       }
     ],
     "security": {

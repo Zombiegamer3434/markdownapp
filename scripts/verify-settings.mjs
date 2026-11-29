@@ -1,6 +1,6 @@
 // Headless regression check for the settings panel, font picker and theme.
 // Run: npm run dev  (in another shell)  then: node scripts/verify-settings.mjs
-import { finish, loadDoc, start } from './lib/harness.mjs';
+import { finish, loadDoc, MOD, start } from './lib/harness.mjs';
 
 const { browser, page, errors, failures, check } = await start({
   viewport: { width: 1100, height: 900 }
@@ -33,7 +33,7 @@ async function loadFixture() {
 }
 
 async function openPanel() {
-  await page.click('.settings-btn');
+  await page.keyboard.press(`${MOD}+,`);
   await page.waitForSelector('.settings-panel', { timeout: 5000 });
   // Let the 180ms entry settle before the test reads or clicks inside it.
   await page.waitForTimeout(220);
@@ -61,7 +61,7 @@ async function samplePanelOpen() {
     };
     requestAnimationFrame(tick);
   });
-  await page.click('.settings-btn');
+  await page.keyboard.press(`${MOD}+,`);
   await page.waitForSelector('.settings-panel', { timeout: 5000 });
   await page.waitForFunction(() => window.__panelMotion.done, null, { timeout: 5000 });
   return page.evaluate(() => window.__panelMotion.samples);
@@ -109,7 +109,7 @@ const focusInPanel = await page.evaluate(() => {
   const active = document.activeElement;
   return !!panel && !!active && (active === panel || panel.contains(active));
 });
-check('gear button opens the settings panel', true, true);
+check('shortcut opens the settings panel', true, true);
 check('focus moves into the panel', focusInPanel, true);
 
 await page.evaluate(() => {
@@ -139,7 +139,7 @@ const focusBack = await page.evaluate(
 check('focus returns to the editor', focusBack, true);
 
 // The Mod+, shortcut (Ctrl on Linux, Meta on macOS) mirrors the native menu.
-await page.keyboard.press('Control+,');
+await page.keyboard.press(`${MOD}+,`);
 await page.waitForSelector('.settings-panel', { timeout: 5000 });
 check('Mod+, opens the panel', true, true);
 await page.mouse.click(60, 760);

@@ -265,7 +265,7 @@ CI (`.github/workflows/ci.yml`) runs `npm run check`, the production build,
 ## Structure
 
 - `src/App.svelte` — shell composition + editor lifecycle
-- `src/app/` — stores, Tabs, Titlebar, Statusbar, shortcut registry
+- `src/app/` — stores, Tabs, Statusbar, shortcut registry
 - `src/editor/` — CodeMirror internals
   - `livePreview/` — one rule per file (`inline/*`, `blocks/*`)
   - `cursor/` — smooth caret

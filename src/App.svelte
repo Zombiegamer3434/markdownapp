@@ -39,7 +39,6 @@
     Transaction
   } from '@codemirror/state';
   import { history, historyField } from '@codemirror/commands';
-  import Titlebar from './app/Titlebar.svelte';
   import Tabs from './app/Tabs.svelte';
   import Statusbar from './app/Statusbar.svelte';
   import Settings from './app/Settings.svelte';
@@ -133,7 +132,7 @@
 
   /** Every OS call goes through this; the shell never imports a Tauri module. */
   const backend = tauriFileBackend;
-  /** Backend availability, snapshotted for the titlebar's Tauri-only buttons. */
+  /** Backend availability, snapshotted for Tauri-only paths (images, updates). */
   const inTauri = backend.available;
 
   $: if (typeof document !== 'undefined') document.title = $displayName;
@@ -461,7 +460,7 @@
     link: () => {
       if (view) formatLink(view);
     },
-    // The titlebar checkbox binds this same store, so both paths stay in sync.
+    // View → Focus Mode; the .app class reads this same store.
     focus: () => focusMode.update((on) => !on),
     github: () => openExternalUrl(GITHUB_URL),
     'markdown-help': () => openExternalUrl(MARKDOWN_REFERENCE_URL),
@@ -636,13 +635,6 @@
 </script>
 
 <div class="app" class:focus-mode={$focusMode}>
-  <Titlebar
-    {inTauri}
-    on:open={() => void documents.openViaDialog()}
-    on:save={() => void documents.saveActive()}
-    on:settings={openSettings}
-  />
-
   <Tabs
     on:activate={(event) => void documents.selectTab(event.detail)}
     on:close={(event) => void documents.closeTab(event.detail)}

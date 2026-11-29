@@ -37,7 +37,6 @@ src/
     shortcuts.ts              keyboard registry (Mod+S/O/W/...); one source for chords
     devApi.ts                 DEV-only window.__whisperTabs test API
     Tabs.svelte               tab strip: +, dirty dot, double-click rename, animations
-    Titlebar.svelte           doc name, Open/Save, Focus, gear
     Statusbar.svelte          counts, zoom hint, error/status message
     Settings.svelte           settings modal (fonts, theme, zoom, text width)
     UpdateDialog.svelte       check-for-updates modal + Homebrew upgrade
@@ -117,7 +116,7 @@ Svelte shell (App.svelte)
   │     ├─ livePreview (ViewPlugin decorations)  ← reads only state.doc/selection
   │     ├─ smoothCursor (overlay div outside .cm-cursorLayer)
   │     └─ format/taskToggle/linkClick/listEnter keymaps
-  ├─ Tabs / Titlebar / Statusbar / Settings / UpdateDialog
+  ├─ Tabs / Statusbar / Settings / UpdateDialog
   └─ menu events (menu-*) ── same actions as shortcuts.ts
 ```
 
