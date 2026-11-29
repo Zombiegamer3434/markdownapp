@@ -50,12 +50,34 @@ by snapping.
 npm run check                 # svelte-check, must be 0 errors
 npm run build                 # production bundle
 cargo check --manifest-path src-tauri/Cargo.toml
-npm run dev &                 # then:
-node scripts/verify-cursor.mjs   # must print RESULT: PASS
+npm run verify                # full suite: prod smoke + 18 browser checks
 ```
 
 Never ship a change that only passes `npm run build`; runtime errors (plugin crashes,
 blank editor) only show up in the headless check.
+
+## Fast iteration
+
+Use the dev build for testing, never a release tag. Release builds are slow on purpose
+(LTO, `codegen-units = 1`, universal binary); the dev path avoids all three.
+
+```bash
+npm run dev                    # frontend in the browser at :1420 (instant HMR)
+npm run dev:app                # native Tauri window with HMR — best for caret/editor work
+npm run build:dev              # debug .app, host arch, incremental, no svelte-check
+npm run build:dev -- --open    # same, then launch it
+npm run build:dev -- --dmg     # debug DMG for Finder/Gatekeeper testing
+npm run build:dev -- --check   # include svelte-check when you want it
+```
+
+- `build:dev` prints the `.app` path and total time. The first run compiles the Rust
+  dependency tree (minutes); later runs reuse `src-tauri/target/debug` and take seconds.
+- `--universal` roughly doubles compile time; only use it to reproduce distribution
+  behaviour.
+- The dev build overrides `beforeBuildCommand` via `src-tauri/tauri.dev.conf.json`, so
+  it skips the type check but still bundles the real frontend assets.
+- Packaged-only behaviour (Finder open, dialogs, quit guard, Gatekeeper) needs
+  `build:dev`; plain `npm run dev` cannot exercise it.
 
 ## Ownership map
 

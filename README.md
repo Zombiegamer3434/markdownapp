@@ -102,6 +102,17 @@ Bundle:
 npm run tauri build
 ```
 
+Fast test builds (skip LTO/optimisation/universal and the type check):
+
+```bash
+npm run build:dev              # debug .app for the host arch
+npm run build:dev -- --open    # build and launch it
+npm run build:dev -- --dmg     # debug DMG for Finder/Gatekeeper testing
+```
+
+The first dev build compiles the Rust dependency tree; later runs are incremental and
+take seconds. `npm run dev:app` runs the native window with HMR for UI work.
+
 ## Releases (GitHub Actions)
 
 `.github/workflows/release.yml` builds a **universal** DMG on `macos-15-intel` and attaches

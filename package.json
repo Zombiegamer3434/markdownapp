@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:app": "tauri dev",
     "build": "svelte-check --tsconfig ./tsconfig.json && vite build",
+    "build:frontend": "vite build",
+    "build:dev": "bash scripts/dev-build.sh",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest",
