@@ -7,10 +7,10 @@
 # The app is the same bundle identifier as the stable cask, so both cannot be
 # installed at once: see `conflicts_with` and the README's dev-channel section.
 cask "whisper-dev" do
-  version "0.3.6-dev.1"
-  sha256 "2e2290f9d66bcbfe72034f1af1eaa727f75830353c65e2069930b0a37980a211"
+  version "0.3.6-dev.2"
+  sha256 "f1cdc91b32c35e5ccb13648ef09595f6501214cc1411d658a3b0bacd38ec137c"
 
-  url "https://github.com/Zombiegamer3434/markdownapp/releases/download/dev-1/Whisper-dev.dmg"
+  url "https://github.com/Zombiegamer3434/markdownapp/releases/download/dev-2/Whisper-dev.dmg"
   name "Whisper"
   desc "Lightweight, Typora-like markdown editor with a smooth cursor (dev build)"
   homepage "https://github.com/Zombiegamer3434/markdownapp"
