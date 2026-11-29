@@ -2,7 +2,8 @@ name: Dev build
 
 # Fast, throwaway channel for testing — deliberately separate from release.yml:
 #
-#   - workflow_dispatch only: no push, tag or schedule can start it.
+#   - Started manually (Actions → Dev build) or by pushing to the `dev-build`
+#     branch: no tag or schedule can start it.
 #   - Tags are `dev-<run_number>`. The stable workflow triggers on `v*`, so a
 #     dev tag can never publish a stable release or bump Casks/whisper.rb.
 #   - No verify gate, debug profile, arm64 only, no LTO, no universal lipo:
@@ -21,6 +22,11 @@ on:
         required: false
         type: string
         default: ''
+  # Convenience trigger: force-pushing the local branch to `dev-build` starts a
+  # build without the Actions UI (`git push -f origin main:dev-build`).
+  push:
+    branches:
+      - dev-build
 
 permissions:
   contents: read
