@@ -4,11 +4,16 @@
 // - ordered markers stay raw, the source indent is hidden, and content follows
 //   the marker instead of a reserved column
 // Run: npm run dev  (in another shell)  then: node scripts/verify-lists.mjs
-import { finish, loadDoc as loadHarnessDoc, start } from './lib/harness.mjs';
+import {
+  finish,
+  loadDoc as loadHarnessDoc,
+  MOD,
+  scrollToLine,
+  start,
+  waitForRenderedCount
+} from './lib/harness.mjs';
 
-const { browser, page, errors, failures, check } = await start({
-  viewport: { width: 1100, height: 900 }
-});
+const { browser, page, errors, failures, check } = await start();
 
 let docCount = 0;
 
@@ -23,10 +28,20 @@ async function loadDoc(content) {
 
 /** Put the caret at the end of a zero-based line. */
 async function caretOn(lineIndex) {
-  await page.keyboard.press('Control+Home');
+  await page.keyboard.press(`${MOD}+Home`);
   for (let i = 0; i < lineIndex; i++) await page.keyboard.press('ArrowDown');
   await page.keyboard.press('End');
   await page.waitForTimeout(100);
+  // Wait for the caret to actually land on the requested line: a missed
+  // shortcut used to surface as a silently wrong measurement.
+  await page.waitForFunction(
+    (index) => {
+      const source = window.__whisperTabs.editorText().split('\n')[index] ?? '';
+      return (document.querySelector('.cm-line.cm-activeLine')?.textContent ?? null) === source;
+    },
+    lineIndex,
+    { timeout: 3000 }
+  );
 }
 
 function readDoc() {
@@ -164,6 +179,10 @@ function isMultiDigit(row) {
 // two-digit `10.` marker is present.
 await loadDoc('1. one\n2. two\n3. three\n9. nine\n10. ten');
 await caretOn(3);
+// Measure the whole fixture as one block: scroll it into view and prove every
+// row rendered rather than trusting the viewport to be tall enough.
+await scrollToLine(page, '9. nine');
+await waitForRenderedCount(page, 5);
 let measured = await measureLines();
 let rows = measured.rows;
 const em = measured.em;
@@ -207,6 +226,8 @@ check(
 // previewed (a nested raw caret line shows its real spaces by design).
 await loadDoc('1. one\n   1. nested\n   2. nested two\n2. two');
 await caretOn(3);
+await scrollToLine(page, '2. two');
+await waitForRenderedCount(page, 4);
 measured = await measureLines();
 rows = measured.rows;
 const nestedEm = measured.em;

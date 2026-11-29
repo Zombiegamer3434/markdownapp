@@ -1,10 +1,8 @@
 // Headless regression check for markdown formatting shortcuts.
 // Run: npm run dev  (in another shell)  then: node scripts/verify-format.mjs
-import { finish, start } from './lib/harness.mjs';
+import { finish, MOD, start } from './lib/harness.mjs';
 
-const { browser, page, errors, failures, check } = await start({
-  viewport: { width: 1000, height: 800 }
-});
+const { browser, page, errors, failures, check } = await start();
 await page.click('.cm-content');
 // Poll for focus instead of sleeping: under parallel load the click's focus
 // can land after the next keyboard command otherwise.
@@ -17,29 +15,20 @@ await page.waitForFunction(
   { timeout: 5000 }
 );
 
-/** The caret's line is rendered raw by live preview, so this is the real doc text. */
+/** The document lives in the store; the viewport may not render every line. */
 function readDoc() {
-  return page.evaluate(() =>
-    [...document.querySelectorAll('.cm-content .cm-line')]
-      .map((line) => line.textContent ?? '')
-      .join('\n')
-  );
+  return page.evaluate(() => window.__whisperTabs.editorText());
 }
 
 /**
- * Wait until the rendered document equals `expected` (or give up and let the
- * following `check` report the mismatch). Fixed sleeps made this suite flake
- * when the keyboard/render loop was starved by other Playwright workers.
+ * Wait until the document equals `expected` (or give up and let the following
+ * `check` report the mismatch). Fixed sleeps made this suite flake when the
+ * keyboard/render loop was starved by other Playwright workers.
  */
 async function waitForDoc(expected) {
   try {
     await page.waitForFunction(
-      (text) => {
-        const actual = [...document.querySelectorAll('.cm-content .cm-line')]
-          .map((line) => line.textContent ?? '')
-          .join('\n');
-        return actual === text;
-      },
+      (text) => window.__whisperTabs.editorText() === text,
       expected,
       { timeout: 3000 }
     );
@@ -51,7 +40,7 @@ async function waitForDoc(expected) {
 /** Replace the document; pass several strings to produce multiple lines. */
 async function setDoc(...lines) {
   await page.click('.cm-content');
-  await page.keyboard.press('Control+a');
+  await page.keyboard.press(`${MOD}+a`);
   if (lines.length === 0) {
     await page.keyboard.press('Backspace');
   } else {
@@ -64,7 +53,7 @@ async function setDoc(...lines) {
 }
 
 async function selectAll() {
-  await page.keyboard.press('Control+a');
+  await page.keyboard.press(`${MOD}+a`);
   // A non-collapsed native selection means CodeMirror has applied Mod-a; the
   // old fixed sleep raced the next keypress on a loaded machine.
   await page.waitForFunction(
@@ -78,10 +67,10 @@ async function selectAll() {
 }
 
 for (const [name, key, wrapped] of [
-  ['bold', 'Control+b', '**word**'],
-  ['italic', 'Control+i', '*word*'],
-  ['inline code', 'Control+e', '`word`'],
-  ['strikethrough', 'Control+Shift+X', '~~word~~']
+  ['bold', `${MOD}+b`, '**word**'],
+  ['italic', `${MOD}+i`, '*word*'],
+  ['inline code', `${MOD}+e`, '`word`'],
+  ['strikethrough', `${MOD}+Shift+X`, '~~word~~']
 ]) {
   await setDoc('word');
   await selectAll();
@@ -97,7 +86,7 @@ for (const [name, key, wrapped] of [
 // Mod-k on a normal selection: `[word]()` with the caret inside the parens.
 await setDoc('word');
 await selectAll();
-await page.keyboard.press('Control+k');
+await page.keyboard.press(`${MOD}+k`);
 await waitForDoc('[word]()');
 check('link wraps selection', await readDoc(), '[word]()');
 await page.keyboard.type('https://example.com');
@@ -107,7 +96,7 @@ check('link caret is inside parens', await readDoc(), '[word](https://example.co
 // Mod-k on a URL selection: the URL becomes the target, placeholder becomes text.
 await setDoc('https://example.com');
 await selectAll();
-await page.keyboard.press('Control+k');
+await page.keyboard.press(`${MOD}+k`);
 await waitForDoc('[text](https://example.com)');
 check('link uses URL selection as target', await readDoc(), '[text](https://example.com)');
 await page.keyboard.type('docs');
@@ -116,7 +105,7 @@ check('link placeholder is selected', await readDoc(), '[docs](https://example.c
 
 // Empty selection inserts a pair and keeps the caret between the markers.
 await setDoc();
-await page.keyboard.press('Control+b');
+await page.keyboard.press(`${MOD}+b`);
 await waitForDoc('****');
 check('empty selection inserts pair', await readDoc(), '****');
 await page.keyboard.type('x');
@@ -126,10 +115,10 @@ check('empty pair caret is between markers', await readDoc(), '**x**');
 // Multi-line selections get one outer pair, not per-line markers.
 await setDoc('one', 'two');
 await selectAll();
-await page.keyboard.press('Control+b');
+await page.keyboard.press(`${MOD}+b`);
 await waitForDoc('**one\ntwo**');
 check('multi-line selection wraps whole range', await readDoc(), '**one\ntwo**');
-await page.keyboard.press('Control+b');
+await page.keyboard.press(`${MOD}+b`);
 await waitForDoc('one\ntwo');
 check('multi-line selection unwraps', await readDoc(), 'one\ntwo');
 

@@ -6,11 +6,16 @@
 // - the tick is white, thick, asymmetric (1.7x arms) and centred in the box,
 //   in both the light and the dark theme, on a more vibrant accent
 // Run: npm run dev  (in another shell)  then: node scripts/verify-tasks.mjs
-import { finish, loadDoc, start } from './lib/harness.mjs';
+import {
+  finish,
+  focusEnd,
+  loadDoc,
+  scrollToLine,
+  start,
+  waitForRenderedCount
+} from './lib/harness.mjs';
 
-const { browser, page, errors, failures, check } = await start({
-  viewport: { width: 1100, height: 900 }
-});
+const { browser, page, errors, failures, check } = await start();
 
 function px(value) {
   const n = Number.parseFloat(value);
@@ -74,12 +79,11 @@ function contrastRatio(a, b) {
 const content = '- [ ] alpha\n- [x] beta\n- [ ] gamma\n- bullet\n1. numbered\n\ntail';
 
 await loadDoc(page, 'tasks.md', content);
-await page.waitForTimeout(400);
-
-// Park the caret on the final line so every list row is preview state.
-await page.click('.cm-content');
-await page.keyboard.press('Control+End');
-await page.waitForTimeout(300);
+// Park the caret on the final line so every list row is preview state, then
+// bring the list into view (the editor only renders the visible window).
+await focusEnd(page);
+await scrollToLine(page, 'alpha');
+await waitForRenderedCount(page, 4);
 
 const measured = await page.evaluate(() => {
   const lines = [...document.querySelectorAll('.cm-line')];
@@ -322,6 +326,7 @@ const ACCENT_BEFORE = { light: '#3273dc', dark: '#6aa1ff' };
 
 /** Raw computed values for the box and tick pseudos, in viewport coordinates. */
 async function measureTick() {
+  await scrollToLine(page, 'beta');
   return page.evaluate(() => {
     const num = (v) => {
       const n = Number.parseFloat(v);

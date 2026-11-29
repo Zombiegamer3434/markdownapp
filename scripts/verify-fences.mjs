@@ -3,11 +3,17 @@
 // - no height/background jump when the caret enters the block
 // - delimiters stay collapsed until the caret is on them
 // Run: npm run dev  (in another shell)  then: node scripts/verify-fences.mjs
-import { finish, loadDoc, start } from './lib/harness.mjs';
+import {
+  finish,
+  focusEnd,
+  loadDoc,
+  MOD,
+  scrollToLine,
+  start,
+  waitForRenderedCount
+} from './lib/harness.mjs';
 
-const { browser, page, errors, failures, check } = await start({
-  viewport: { width: 1100, height: 900 }
-});
+const { browser, page, errors, failures, check } = await start();
 
 function near(name, actual, expected, tolerance = 1) {
   if (typeof actual === 'number' && Math.abs(actual - expected) <= tolerance) {
@@ -50,12 +56,12 @@ const content = [
 ].join('\n');
 
 await loadDoc(page, 'fences.md', content);
-await page.waitForTimeout(400);
-
-// Park the caret on the trailing prose so the whole block is inactive.
-await page.click('.cm-content');
-await page.keyboard.press('Control+End');
-await page.waitForTimeout(300);
+// Park the caret on the trailing prose so the whole block is inactive, then
+// bring the block into view: CodeMirror only renders the visible window, so a
+// measurement must not assume a fixture fits.
+await focusEnd(page);
+await scrollToLine(page, 'const second = 2;');
+await waitForRenderedCount(page, 4);
 
 function readState() {
   return page.evaluate(() => {
@@ -163,7 +169,7 @@ near('active row keeps its inactive height', active?.height, inactiveHeight);
 // A fully collapsed row has no hit target, so reveal it the way the app does:
 // a selection spanning the row marks it active (activeLineNumbers is range
 // based). Once revealed it has height and can be clicked normally.
-await page.keyboard.press('Control+Home');
+await page.keyboard.press(`${MOD}+Home`);
 await page.keyboard.press('ArrowDown');
 await page.keyboard.press('Shift+ArrowDown');
 // Wait until the selection actually reveals the opener before measuring it.
@@ -172,7 +178,7 @@ await page
     () =>
       [...document.querySelectorAll('.cm-line')].some(
         (l) =>
-          (l.textContent ?? '').startsWith('`') &&
+          (l.textContent ?? '') === '```ts' &&
           l.getBoundingClientRect().height > 10
       ),
     null,
@@ -185,8 +191,8 @@ const openState = await readState();
 check('selection reveals only the opening delimiter', openState.fenceCount, 1);
 
 const openRow = await page.evaluate(() => {
-  const row = [...document.querySelectorAll('.cm-line')].find((l) =>
-    l.textContent.startsWith('`')
+  const row = [...document.querySelectorAll('.cm-line')].find(
+    (l) => l.textContent === '```ts'
   );
   if (!row) return null;
   const r = row.getBoundingClientRect();
@@ -214,8 +220,7 @@ check('caret on the opening delimiter keeps it raw', onOpen?.text, '```ts');
 check('caret line is not collapsed', onOpen?.isFence, false);
 
 // Same dance for the closing delimiter from the blank line below the block.
-await page.click('.cm-content');
-await page.keyboard.press('Control+End');
+await focusEnd(page);
 await page.keyboard.press('ArrowUp');
 await page.keyboard.press('Shift+ArrowUp');
 await page
@@ -258,9 +263,9 @@ check('opening delimiter collapses again', closeState.fenceCount, 1);
 check('all content rows still carry .ty-codeblock', closeState.codeText.length, 3);
 
 // Leaving the block must not change any content row height.
-await page.click('.cm-content');
-await page.keyboard.press('Control+End');
-await page.waitForTimeout(250);
+await focusEnd(page);
+await scrollToLine(page, 'const second = 2;');
+await waitForRenderedCount(page, 4);
 const back = await readState();
 near('middle row height is stable after leaving the block', back.codeHeight[middleIndex], inactiveHeight);
 check('delimiters collapse once the caret leaves', back.fenceCount, 2);

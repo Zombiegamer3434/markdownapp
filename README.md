@@ -76,6 +76,54 @@ bypass Gatekeeper: an ad-hoc build is still blocked on first launch and needs
 is quarantined. Once the release is notarized, the cask is a normal install and
 only the ordinary "downloaded from the internet" **Open** prompt remains.
 
+### Fast dev builds (Homebrew)
+
+`Casks/whisper-dev.rb` is a second, faster channel for testing. It is an **arm64
+debug** build published as a GitHub **prerelease** by
+`.github/workflows/dev-build.yml` (Actions → **Dev build** → Run workflow). It
+skips the type check, LTO and the universal build, so a run takes a few minutes
+instead of 10–15 (the very first run still compiles the Rust dependency tree in
+debug), and it is never attached to the stable `latest` release.
+
+```bash
+brew tap Zombiegamer3434/markdownapp https://github.com/Zombiegamer3434/markdownapp
+brew install --cask Zombiegamer3434/markdownapp/whisper-dev
+# after running the dev-build workflow:
+brew update && brew upgrade --cask whisper-dev
+```
+
+- Version scheme: `0.3.5-dev.42` — the base version from `tauri.conf.json` plus the
+  dev-build run number. Each build is tagged `dev-42` (no leading `v`, so the
+  stable release workflow cannot match it) and the asset is `Whisper-dev.dmg`.
+- Apple Silicon only, and built with the **debug** profile: it runs slower than a
+  release build and is meant for trying changes, not for daily use.
+- Ad-hoc signed and **not notarized**, exactly like the stable build, so the first
+  launch still needs **System Settings → Privacy & Security → Open Anyway** (see
+  above). Homebrew also warns when installing an ad-hoc cask.
+- `whisper-dev` and `whisper` conflict on purpose: both install
+  `/Applications/Whisper.app` under the same bundle id and share the same
+  preferences, so Homebrew refuses to install one over the other.
+
+Switching channels:
+
+```bash
+# stable → dev
+brew uninstall --cask whisper
+brew install --cask Zombiegamer3434/markdownapp/whisper-dev
+
+# dev → stable
+brew uninstall --cask whisper-dev
+brew install --cask Zombiegamer3434/markdownapp/whisper
+```
+
+`brew uninstall --cask` leaves your documents alone; add `--zap` to also remove
+settings under `~/Library/Application Support/com.markdownapp.whisper`.
+
+After each successful run the workflow commits the new `version`, `url` and
+`sha256` to `Casks/whisper-dev.rb` on `main` (via `scripts/write-dev-cask.mjs`), so
+`brew update && brew upgrade --cask whisper-dev` reaches the newest prerelease. The
+file ships with a `0.0.0` placeholder until the first run.
+
 ## Run frontend only (works anywhere)
 
 ```bash

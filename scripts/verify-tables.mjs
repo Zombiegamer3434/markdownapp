@@ -2,7 +2,17 @@
 // Run: npm run dev  (in another shell)  then: node scripts/verify-tables.mjs
 import { inflateSync } from 'node:zlib';
 
-import { finish, loadDoc, start } from './lib/harness.mjs';
+import {
+  finish,
+  focusEnd,
+  loadDoc,
+  MOD,
+  renderedDoc,
+  scrollToLine,
+  scrollToLineNumber,
+  start,
+  waitForRenderedCount
+} from './lib/harness.mjs';
 
 /** Perceptual lightness of an `[r, g, b]` pixel. */
 const luma = (p) => 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
@@ -78,11 +88,28 @@ function decodePng(buffer) {
   };
 }
 
-const { browser, page, errors, failures, check } = await start({
-  viewport: { width: 1100, height: 900 }
-});
+const { browser, page, errors, failures, check } = await start();
+// Explicitly resized sections keep their width intent but not a hard-coded
+// height: a 700px verification run must stay 700px tall throughout.
+const viewportHeight = page.viewportSize()?.height ?? 900;
 await page.click('.cm-content');
 await page.waitForTimeout(100);
+
+/**
+ * Every rendered table row (source line number + classes), read from a
+ * scroll-through of the document so tall fixtures are fully covered.
+ */
+async function tableRows() {
+  const doc = await renderedDoc(page);
+  return doc.filter((row) =>
+    /(^|\s)ty-table-(header|row)(\s|$)/.test(row.cls)
+  );
+}
+
+/** Source line numbers of every rendered table row. */
+async function tableRowLines() {
+  return (await tableRows()).map((row) => row.line);
+}
 
 const docLines = [
   '| Name | Value |',
@@ -102,27 +129,61 @@ const docLines = [
 // Load through the tab test API. Typing would let markdown's
 // insertNewlineContinueMarkup rewrite `- ` items mid-fixture.
 await loadDoc(page, 'tables.md', docLines.join('\n'));
-await page.waitForTimeout(400);
 
-// Park the caret on the final task row so the table is preview state.
-await page.click('.cm-content');
-await page.keyboard.press('Control+End');
-await page.waitForTimeout(300);
+// Park the caret on the final task row so the table is preview state, then
+// read classes from a scroll-through instead of assuming the fixture fits.
+await focusEnd(page);
+const fullTableDoc = await renderedDoc(page);
+const tableDoc = fullTableDoc.filter((row) =>
+  /(^|\s)ty-table-(header|row)(\s|$)/.test(row.cls)
+);
+const tableRowIndexes = tableDoc.map((row) => row.line);
+const countCls = (needle) =>
+  fullTableDoc.filter((row) => row.cls.includes(needle)).length;
+const markCount = (needle) =>
+  tableDoc.reduce(
+    (total, row) =>
+      total +
+      row.marks.filter((mark) =>
+        new RegExp(`(^|\\s)${needle}(\\s|$)`).test(mark.cls)
+      ).length,
+    0
+  );
 
-// The caret is on the last task row, so the whole table is inactive.
-const tableState = await page.evaluate(() => {
-  const delim = document.querySelector('.cm-line.ty-table-delim');
-  return {
-    header: document.querySelectorAll('.cm-line.ty-table-header').length,
-    delim: document.querySelectorAll('.cm-line.ty-table-delim').length,
-    rows: document.querySelectorAll('.cm-line.ty-table-row').length,
-    first: document.querySelectorAll('.cm-line.ty-table-first').length,
-    last: document.querySelectorAll('.cm-line.ty-table-last').length,
-    pipes: document.querySelectorAll('.cm-line .ty-pipe').length,
-    cells: document.querySelectorAll('.cm-line .ty-cell').length,
-    delimHeight: delim ? delim.getBoundingClientRect().height : -1
-  };
-});
+const delimLine = fullTableDoc.find((row) =>
+  row.cls.includes('ty-table-delim')
+)?.line;
+await scrollToLine(page, '| alpha | 1 |');
+await waitForRenderedCount(page, 3);
+const delimHeight = await page.evaluate((n) => {
+  const content = document.querySelector('.cm-content');
+  const view =
+    content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null;
+  const target = view.state.doc.line(n);
+  const delim = [...document.querySelectorAll('.cm-line.ty-table-delim')].find(
+    (el) => {
+      let pos;
+      try {
+        pos = view.posAtDOM(el, 0);
+      } catch {
+        return false;
+      }
+      return pos >= target.from && pos <= target.to;
+    }
+  );
+  return delim ? delim.getBoundingClientRect().height : -1;
+}, delimLine);
+
+const tableState = {
+  header: countCls('ty-table-header'),
+  delim: countCls('ty-table-delim'),
+  rows: countCls('ty-table-row'),
+  first: countCls('ty-table-first'),
+  last: countCls('ty-table-last'),
+  pipes: markCount('ty-pipe'),
+  cells: markCount('ty-cell'),
+  delimHeight
+};
 
 check('one table header', tableState.header, 1);
 check('one hidden delimiter row', tableState.delim, 1);
@@ -134,18 +195,45 @@ if (tableState.cells < 1) failures.push(`expected .ty-cell marks, got ${tableSta
 check('delimiter row collapses to zero height', Math.round(tableState.delimHeight), 0);
 
 // Columns must line up even though the source cells have different widths —
-// the fixed per-column `ch` width is what guarantees this.
-const alignment = await page.evaluate(() => {
-  const rows = [
-    ...document.querySelectorAll('.cm-line.ty-table-header, .cm-line.ty-table-row')
-  ];
-  return rows.map((row) => ({
-    cells: [...row.querySelectorAll('.ty-cell')].map((c) =>
-      Math.round(c.getBoundingClientRect().x)
-    ),
-    pipes: row.querySelectorAll('.ty-pipe').length
-  }));
-});
+// the fixed per-column `ch` width is what guarantees this. Each row is measured
+// while scrolled into view; x positions do not move with vertical scrolling.
+async function measureAlignment(lineNumbers) {
+  const out = [];
+  for (const n of lineNumbers) {
+    await scrollToLineNumber(page, n);
+    out.push(
+      await page.evaluate((lineNumber) => {
+        const content = document.querySelector('.cm-content');
+        const view =
+          content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null;
+        const target = view.state.doc.line(lineNumber);
+        const row = [
+          ...document.querySelectorAll(
+            '.cm-line.ty-table-header, .cm-line.ty-table-row'
+          )
+        ].find((el) => {
+          let pos;
+          try {
+            pos = view.posAtDOM(el, 0);
+          } catch {
+            return false;
+          }
+          return pos >= target.from && pos <= target.to;
+        });
+        if (!row) return null;
+        return {
+          cells: [...row.querySelectorAll('.ty-cell')].map((c) =>
+            Math.round(c.getBoundingClientRect().x)
+          ),
+          pipes: row.querySelectorAll('.ty-pipe').length
+        };
+      }, n)
+    );
+  }
+  return out.filter(Boolean);
+}
+
+const alignment = await measureAlignment(tableRowIndexes);
 const columnCount = alignment[0]?.cells.length ?? 0;
 const alignedColumns = Array.from(
   { length: columnCount },
@@ -165,22 +253,41 @@ check(
 // Row layout: cells must share the top of one visual line. A wrapped cell may
 // make the row taller than one line, but the row itself must never split and
 // push a later cell onto a second line.
-async function rowGeometry() {
-  return page.evaluate(() => {
-    const rows = [
-      ...document.querySelectorAll('.cm-line.ty-table-header, .cm-line.ty-table-row')
-    ];
-    return rows.map((row) => {
-      const style = getComputedStyle(row);
-      const cells = [...row.querySelectorAll('.ty-cell')];
+async function rowGeometry(lineNumbers) {
+  const out = [];
+  for (const n of lineNumbers) {
+    await scrollToLineNumber(page, n);
+    const row = await page.evaluate((lineNumber) => {
+      const content = document.querySelector('.cm-content');
+      const view =
+        content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null;
+      const target = view.state.doc.line(lineNumber);
+      const el = [
+        ...document.querySelectorAll(
+          '.cm-line.ty-table-header, .cm-line.ty-table-row'
+        )
+      ].find((node) => {
+        let pos;
+        try {
+          pos = view.posAtDOM(node, 0);
+        } catch {
+          return false;
+        }
+        return pos >= target.from && pos <= target.to;
+      });
+      if (!el) return null;
+      const style = getComputedStyle(el);
+      const cells = [...el.querySelectorAll('.ty-cell')];
       return {
-        height: row.getBoundingClientRect().height,
+        height: el.getBoundingClientRect().height,
         lineHeight: parseFloat(style.lineHeight),
         cellCount: cells.length,
         tops: cells.map((cell) => cell.getBoundingClientRect().top)
       };
-    });
-  });
+    }, n);
+    if (row) out.push(row);
+  }
+  return out;
 }
 
 function checkRowGeometry(label, geometry) {
@@ -203,11 +310,12 @@ function checkRowGeometry(label, geometry) {
   );
 }
 
-const normalGeometry = await rowGeometry();
+const normalGeometry = await rowGeometry(tableRowIndexes);
 check('fixture header + body rows measured', normalGeometry.length, 3);
 checkRowGeometry('normal width', normalGeometry);
 
 // `:--:` in the delimiter row must reach the rendered cells.
+await scrollToLine(page, '| Name | Value |');
 const aligns = await page.evaluate(() => {
   const row = document.querySelector('.cm-line.ty-table-header');
   if (!row) return [];
@@ -219,6 +327,7 @@ check('alignment marker centers its column', aligns[1], 'center');
 
 // The first task is an inactive preview row: its `- [ ]` marker is hidden
 // and the checkbox is the CSS glyph in the gutter. Hit-test that gutter.
+await scrollToLine(page, 'first');
 const previewTask = await page.evaluate(() => {
   const line = document.querySelector('.cm-line.ty-task');
   if (!line) return null;
@@ -273,7 +382,7 @@ if (!previewTask) {
     failures.push('no active line found after gutter click');
   } else {
     // Same extension's keymap: Mod-Enter toggles the current task back.
-    await page.keyboard.press('Control+Enter');
+    await page.keyboard.press(`${MOD}+Enter`);
     await page.waitForTimeout(120);
     line = await activeLine();
     check('Mod-Enter flips [x] to [ ]', line?.text, '- [ ] first');
@@ -297,18 +406,39 @@ if (!previewTask) {
  * clientWidth + 1), both cells of a row share one visual line top, and the
  * table never forces a horizontal scrollbar.
  */
-async function measureCells() {
-  return page.evaluate(() =>
-    [
-      ...document.querySelectorAll(
-        '.cm-line.ty-table-header .ty-cell, .cm-line.ty-table-row .ty-cell'
-      )
-    ].map((cell) => ({
-      text: cell.textContent ?? '',
-      scrollWidth: cell.scrollWidth,
-      clientWidth: cell.clientWidth
-    }))
-  );
+async function measureCells(lineNumbers) {
+  const out = [];
+  for (const n of lineNumbers) {
+    await scrollToLineNumber(page, n);
+    out.push(
+      ...(await page.evaluate((lineNumber) => {
+        const content = document.querySelector('.cm-content');
+        const view =
+          content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null;
+        const target = view.state.doc.line(lineNumber);
+        const row = [
+          ...document.querySelectorAll(
+            '.cm-line.ty-table-header, .cm-line.ty-table-row'
+          )
+        ].find((el) => {
+          let pos;
+          try {
+            pos = view.posAtDOM(el, 0);
+          } catch {
+            return false;
+          }
+          return pos >= target.from && pos <= target.to;
+        });
+        if (!row) return [];
+        return [...row.querySelectorAll('.ty-cell')].map((cell) => ({
+          text: cell.textContent ?? '',
+          scrollWidth: cell.scrollWidth,
+          clientWidth: cell.clientWidth
+        }));
+      }, n))
+    );
+  }
+  return out;
 }
 
 async function wrapFit() {
@@ -327,12 +457,9 @@ const wideContent = [
 ].join('\n');
 
 await loadDoc(page, 'wide-table.md', wideContent);
-await page.waitForTimeout(400);
-await page.click('.cm-content');
-await page.keyboard.press('Control+End');
-await page.waitForTimeout(300);
-
-const wideCells = await measureCells();
+await focusEnd(page);
+const wideRowIndexes = await tableRowLines();
+const wideCells = await measureCells(wideRowIndexes);
 check('wide table renders six cells', wideCells.length, 6);
 const clipped = wideCells.filter((c) => c.scrollWidth > c.clientWidth + 1);
 if (clipped.length > 0) {
@@ -340,7 +467,7 @@ if (clipped.length > 0) {
 } else {
   console.log('ok - no table cell is clipped or ellipsized at normal width');
 }
-const wideGeometry = await rowGeometry();
+const wideGeometry = await rowGeometry(wideRowIndexes);
 checkRowGeometry('wide table normal width', wideGeometry);
 const normalFit = await wrapFit();
 check(
@@ -352,9 +479,9 @@ check(
 // Narrow viewport: the long cells must wrap inside their capped boxes. The row
 // may get taller, but it must not split into two visual lines and the table
 // must still fit the text column without horizontal scrolling.
-await page.setViewportSize({ width: 360, height: 800 });
+await page.setViewportSize({ width: 360, height: viewportHeight });
 await page.waitForTimeout(400);
-const narrowCells = await measureCells();
+const narrowCells = await measureCells(wideRowIndexes);
 const narrowClipped = narrowCells.filter((c) => c.scrollWidth > c.clientWidth + 1);
 check('narrow viewport still measures every cell', narrowCells.length, 6);
 if (narrowClipped.length > 0) {
@@ -362,7 +489,7 @@ if (narrowClipped.length > 0) {
 } else {
   console.log('ok - no table cell is clipped or ellipsized at narrow width');
 }
-const narrowGeometry = await rowGeometry();
+const narrowGeometry = await rowGeometry(wideRowIndexes);
 checkRowGeometry('narrow width', narrowGeometry);
 check(
   'narrow width: long cells wrap and rows grow taller',
@@ -417,45 +544,69 @@ const userFixture = [
   '| ext    | extension to be used for dest files. |'
 ].join('\n');
 
-await page.setViewportSize({ width: 1100, height: 900 });
+await page.setViewportSize({ width: 1100, height: viewportHeight });
 await loadDoc(page, 'user-wide-table.md', userFixture);
-await page.waitForTimeout(400);
-await page.click('.cm-content');
 // The fixture ends on a table row; park the caret on the heading instead so
 // every header and body row is in preview state.
-await page.keyboard.press('Control+Home');
-await page.waitForTimeout(300);
+await page.click('.cm-content');
+await page.keyboard.press(`${MOD}+Home`);
+await page.waitForFunction(
+  () => document.querySelector('.cm-line.cm-activeLine')?.textContent === '## Tables',
+  null,
+  { timeout: 3000 }
+);
+const userRowIndexes = await tableRowLines();
 
-async function measureTableRows() {
-  return page.evaluate(() =>
-    [...document.querySelectorAll('.cm-line.ty-table-header, .cm-line.ty-table-row')].map(
-      (row) => {
-        const rect = row.getBoundingClientRect();
-        const lineHeight = parseFloat(getComputedStyle(row).lineHeight);
-        return {
-          height: rect.height,
-          right: rect.right,
-          lineHeight,
-          whiteSpace: getComputedStyle(row).whiteSpace,
-          cells: [...row.querySelectorAll('.ty-cell')].map((cell) => {
-            const r = cell.getBoundingClientRect();
-            return {
-              x: Math.round(r.x),
-              top: r.top,
-              right: r.right,
-              width: r.width,
-              scrollWidth: cell.scrollWidth,
-              clientWidth: cell.clientWidth,
-              align: getComputedStyle(cell).textAlign
-            };
-          })
-        };
-      }
-    )
-  );
+async function measureTableRows(lineNumbers) {
+  const out = [];
+  for (const n of lineNumbers) {
+    await scrollToLineNumber(page, n);
+    const row = await page.evaluate((lineNumber) => {
+      const content = document.querySelector('.cm-content');
+      const view =
+        content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null;
+      const target = view.state.doc.line(lineNumber);
+      const el = [
+        ...document.querySelectorAll(
+          '.cm-line.ty-table-header, .cm-line.ty-table-row'
+        )
+      ].find((node) => {
+        let pos;
+        try {
+          pos = view.posAtDOM(node, 0);
+        } catch {
+          return false;
+        }
+        return pos >= target.from && pos <= target.to;
+      });
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      const lineHeight = parseFloat(getComputedStyle(el).lineHeight);
+      return {
+        height: rect.height,
+        right: rect.right,
+        lineHeight,
+        whiteSpace: getComputedStyle(el).whiteSpace,
+        cells: [...el.querySelectorAll('.ty-cell')].map((cell) => {
+          const r = cell.getBoundingClientRect();
+          return {
+            x: Math.round(r.x),
+            top: r.top,
+            right: r.right,
+            width: r.width,
+            scrollWidth: cell.scrollWidth,
+            clientWidth: cell.clientWidth,
+            align: getComputedStyle(cell).textAlign
+          };
+        })
+      };
+    }, n);
+    if (row) out.push(row);
+  }
+  return out;
 }
 
-const userRows = await measureTableRows();
+const userRows = await measureTableRows(userRowIndexes);
 check('user fixture renders two headers + six body rows', userRows.length, 8);
 
 const splitRows = userRows.filter(
@@ -519,9 +670,9 @@ console.log(
 
 // Narrower than the reading column: the same wrap strategy must still fit,
 // without a horizontal scrollbar and without a row splitting.
-await page.setViewportSize({ width: 800, height: 900 });
+await page.setViewportSize({ width: 800, height: viewportHeight });
 await page.waitForTimeout(400);
-const narrowUserRows = await measureTableRows();
+const narrowUserRows = await measureTableRows(userRowIndexes);
 const narrowUserFit = await wrapFit();
 const narrowSplit = narrowUserRows.filter(
   (row) => row.cells.length !== 2 || Math.abs(row.cells[0].top - row.cells[1].top) > 1
@@ -571,52 +722,74 @@ const inlineFixture = [
   'Tail line so the whole table is in preview state.'
 ].join('\n');
 
-await page.setViewportSize({ width: 1100, height: 900 });
+await page.setViewportSize({ width: 1100, height: viewportHeight });
 await loadDoc(page, 'inline-cells.md', inlineFixture);
-await page.waitForTimeout(400);
-await page.click('.cm-content');
-await page.keyboard.press('Control+End');
-await page.waitForTimeout(300);
+await focusEnd(page);
+const inlineRowIndexes = await tableRowLines();
 
-const inlineTable = await page.evaluate(() => {
-  const rows = [
-    ...document.querySelectorAll('.cm-line.ty-table-header, .cm-line.ty-table-row')
-  ];
-  return rows.map((row) => {
-    return {
-      text: row.textContent ?? '',
-      pipes: row.querySelectorAll('.ty-pipe').length,
-      cells: [...row.querySelectorAll('.ty-cell')].map((cell) => {
-        const rect = cell.getBoundingClientRect();
-        const code = cell.querySelector('.ty-code');
-        const strong = [...cell.querySelectorAll('*')].some(
-          (el) =>
-            Number(getComputedStyle(el).fontWeight) >= 600 &&
-            (el.textContent ?? '').includes('bold')
-        );
-        return {
-          text: cell.textContent ?? '',
-          x: Math.round(rect.x),
-          width: Math.round(rect.width),
-          top: rect.top,
-          align: getComputedStyle(cell).textAlign,
-          scrollWidth: cell.scrollWidth,
-          clientWidth: cell.clientWidth,
-          link: cell.querySelector('.ty-link')?.textContent ?? null,
-          codeFont: code ? getComputedStyle(code).fontFamily : null,
-          strong,
-          strike: !!cell.querySelector('.ty-strike'),
-          sub: (cell.querySelector('.ty-sub')?.textContent ?? null),
-          sup: (cell.querySelector('.ty-sup')?.textContent ?? null),
-          mark: (cell.querySelector('.ty-mark')?.textContent ?? null),
-          ins: (cell.querySelector('.ty-ins')?.textContent ?? null),
-          image: !!cell.querySelector('.ty-image img'),
-          emoji: cell.textContent?.includes('😄') ?? false
-        };
-      })
-    };
-  });
-});
+async function measureInlineRows(lineNumbers) {
+  const out = [];
+  for (const n of lineNumbers) {
+    await scrollToLineNumber(page, n);
+    const row = await page.evaluate((lineNumber) => {
+      const content = document.querySelector('.cm-content');
+      const view =
+        content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null;
+      const target = view.state.doc.line(lineNumber);
+      const el = [
+        ...document.querySelectorAll(
+          '.cm-line.ty-table-header, .cm-line.ty-table-row'
+        )
+      ].find((node) => {
+        let pos;
+        try {
+          pos = view.posAtDOM(node, 0);
+        } catch {
+          return false;
+        }
+        return pos >= target.from && pos <= target.to;
+      });
+      if (!el) return null;
+      return {
+        line: lineNumber,
+        text: el.textContent ?? '',
+        pipes: el.querySelectorAll('.ty-pipe').length,
+        cells: [...el.querySelectorAll('.ty-cell')].map((cell) => {
+          const rect = cell.getBoundingClientRect();
+          const code = cell.querySelector('.ty-code');
+          const strong = [...cell.querySelectorAll('*')].some(
+            (node) =>
+              Number(getComputedStyle(node).fontWeight) >= 600 &&
+              (node.textContent ?? '').includes('bold')
+          );
+          return {
+            text: cell.textContent ?? '',
+            x: Math.round(rect.x),
+            width: Math.round(rect.width),
+            top: rect.top,
+            align: getComputedStyle(cell).textAlign,
+            scrollWidth: cell.scrollWidth,
+            clientWidth: cell.clientWidth,
+            link: cell.querySelector('.ty-link')?.textContent ?? null,
+            codeFont: code ? getComputedStyle(code).fontFamily : null,
+            strong,
+            strike: !!cell.querySelector('.ty-strike'),
+            sub: (cell.querySelector('.ty-sub')?.textContent ?? null),
+            sup: (cell.querySelector('.ty-sup')?.textContent ?? null),
+            mark: (cell.querySelector('.ty-mark')?.textContent ?? null),
+            ins: (cell.querySelector('.ty-ins')?.textContent ?? null),
+            image: !!cell.querySelector('.ty-image img'),
+            emoji: cell.textContent?.includes('😄') ?? false
+          };
+        })
+      };
+    }, n);
+    if (row) out.push(row);
+  }
+  return out;
+}
+
+const inlineTable = await measureInlineRows(inlineRowIndexes);
 
 check('inline fixture renders one header + three body rows', inlineTable.length, 4);
 const inlineCells = inlineTable.flatMap((row) => row.cells);
@@ -658,6 +831,7 @@ check(
 const boldCell = inlineCells.find((cell) => cell.text.includes('bold'));
 check('inline fixture: bold cell keeps only its text', boldCell?.text.trim(), 'bold and italic');
 check('inline fixture: bold text is rendered bold', boldCell?.strong, true);
+await scrollToLine(page, '**bold** and *italic*');
 check(
   'inline fixture: italic text keeps its emphasis style',
   await page.evaluate(() => {
@@ -766,6 +940,7 @@ check(
 
 // The active row must stay raw: clicking a cell drops the preview decoration
 // for that line so the markdown source is editable again.
+await scrollToLine(page, '**bold** and *italic*');
 const firstBodyCell = await page.evaluate(() => {
   const cell = document.querySelector('.cm-line.ty-table-row .ty-cell');
   if (!cell) return null;
@@ -805,58 +980,76 @@ if (!firstBodyCell) {
  * height (computed style, plus a pixel scan down the separator of a three-line
  * row), and a three-column table proves several separators at once.
  */
-async function tableReport() {
-  return page.evaluate(() => {
-    const wordsOf = (cell) => {
-      const out = [];
-      const walk = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
-      const range = document.createRange();
-      let node;
-      while ((node = walk.nextNode())) {
-        const text = node.textContent ?? '';
-        const re = /\S+/g;
-        let m;
-        while ((m = re.exec(text))) {
-          range.setStart(node, m.index);
-          range.setEnd(node, m.index + m[0].length);
-          // A word split by a line break produces two client rects.
-          out.push({ word: m[0], boxes: range.getClientRects().length });
+async function tableReport(lineNumbers) {
+  const out = [];
+  for (const n of lineNumbers) {
+    await scrollToLineNumber(page, n);
+    const row = await page.evaluate((lineNumber) => {
+      const wordsOf = (cell) => {
+        const words = [];
+        const walk = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+        const range = document.createRange();
+        let node;
+        while ((node = walk.nextNode())) {
+          const text = node.textContent ?? '';
+          const re = /\S+/g;
+          let m;
+          while ((m = re.exec(text))) {
+            range.setStart(node, m.index);
+            range.setEnd(node, m.index + m[0].length);
+            // A word split by a line break produces two client rects.
+            words.push({ word: m[0], boxes: range.getClientRects().length });
+          }
         }
-      }
-      return out;
-    };
-    const widthOf = (cell, word) => {
-      const cs = getComputedStyle(cell);
-      const probe = document.createElement('span');
-      probe.textContent = word;
-      probe.style.cssText =
-        'position:absolute;visibility:hidden;white-space:pre;' +
-        `font-family:${cs.fontFamily};font-size:${cs.fontSize};` +
-        `font-weight:${cs.fontWeight};font-style:${cs.fontStyle};` +
-        `letter-spacing:${cs.letterSpacing}`;
-      document.body.appendChild(probe);
-      const width = probe.getBoundingClientRect().width;
-      probe.remove();
-      return width;
-    };
+        return words;
+      };
+      const widthOf = (cell, word) => {
+        const cs = getComputedStyle(cell);
+        const probe = document.createElement('span');
+        probe.textContent = word;
+        probe.style.cssText =
+          'position:absolute;visibility:hidden;white-space:pre;' +
+          `font-family:${cs.fontFamily};font-size:${cs.fontSize};` +
+          `font-weight:${cs.fontWeight};font-style:${cs.fontStyle};` +
+          `letter-spacing:${cs.letterSpacing}`;
+        document.body.appendChild(probe);
+        const width = probe.getBoundingClientRect().width;
+        probe.remove();
+        return width;
+      };
 
-    const rows = [
-      ...document.querySelectorAll('.cm-line.ty-table-header, .cm-line.ty-table-row')
-    ];
-    return rows.map((row) => {
-      const rect = row.getBoundingClientRect();
-      const overlay = row.querySelector('.ty-table-rules');
+      const content = document.querySelector('.cm-content');
+      const view =
+        content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null;
+      const target = view.state.doc.line(lineNumber);
+      const el = [
+        ...document.querySelectorAll(
+          '.cm-line.ty-table-header, .cm-line.ty-table-row'
+        )
+      ].find((node) => {
+        let pos;
+        try {
+          pos = view.posAtDOM(node, 0);
+        } catch {
+          return false;
+        }
+        return pos >= target.from && pos <= target.to;
+      });
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      const overlay = el.querySelector('.ty-table-rules');
       const oRect = overlay.getBoundingClientRect();
       const oStyle = getComputedStyle(overlay);
       const positions = oStyle.backgroundPosition
         .split(',')
         .map((part) => parseFloat(part));
       return {
+        line: lineNumber,
         top: rect.top,
         bottom: rect.bottom,
         height: rect.height,
-        lineHeight: parseFloat(getComputedStyle(row).lineHeight),
-        cells: [...row.querySelectorAll('.ty-cell')].map((cell) => {
+        lineHeight: parseFloat(getComputedStyle(el).lineHeight),
+        cells: [...el.querySelectorAll('.ty-cell')].map((cell) => {
           const cRect = cell.getBoundingClientRect();
           const words = wordsOf(cell);
           const longest = words.reduce(
@@ -886,7 +1079,7 @@ async function tableReport() {
           repeat: oStyle.backgroundRepeat,
           positions
         },
-        pipes: [...row.querySelectorAll('.ty-pipe')].map((pipe) => {
+        pipes: [...el.querySelectorAll('.ty-pipe')].map((pipe) => {
           const pRect = pipe.getBoundingClientRect();
           return {
             center: pRect.left + pRect.width / 2,
@@ -895,8 +1088,10 @@ async function tableReport() {
           };
         })
       };
-    });
-  });
+    }, n);
+    if (row) out.push(row);
+  }
+  return out;
 }
 
 /** True when the row's rules are full-height, horizontal, and on the pipes. */
@@ -1033,15 +1228,13 @@ const wrapFixture = [
   'Tail line so the table is in preview state.'
 ].join('\n');
 
-await page.setViewportSize({ width: 1100, height: 900 });
+await page.setViewportSize({ width: 1100, height: viewportHeight });
 await loadDoc(page, 'wrapped-table.md', wrapFixture);
-await page.waitForTimeout(400);
-await page.click('.cm-content');
-// The fixture ends on a paragraph, so Control+End parks the caret off the table.
-await page.keyboard.press('Control+End');
-await page.waitForTimeout(400);
+// The fixture ends on a paragraph, so the end is off the table.
+await focusEnd(page);
+const wrapRowIndexes = await tableRowLines();
 
-const wrapRows = await tableReport();
+const wrapRows = await tableReport(wrapRowIndexes);
 reportWrapped('wrapped fixture', wrapRows, 4);
 
 const wrapCells = wrapRows.flatMap((row) => row.cells);
@@ -1089,16 +1282,50 @@ console.log(
  * scanline, compared with the paper colour five pixels to its left
  * (theme-independent). */
 async function separatorGaps(row) {
+  // Re-scroll to the row and read fresh geometry: the report was collected row
+  // by row, so the tall row may not currently sit where it was measured.
+  await scrollToLineNumber(page, row.line);
+  const geometry = await page.evaluate((lineNumber) => {
+    const content = document.querySelector('.cm-content');
+    const view =
+      content?.cmTile?.root?.view ?? content?.cmView?.rootView?.view ?? null;
+    const target = view.state.doc.line(lineNumber);
+    const el = [
+      ...document.querySelectorAll(
+        '.cm-line.ty-table-header, .cm-line.ty-table-row'
+      )
+    ].find((node) => {
+      let pos;
+      try {
+        pos = view.posAtDOM(node, 0);
+      } catch {
+        return false;
+      }
+      return pos >= target.from && pos <= target.to;
+    });
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    return {
+      top: rect.top,
+      height: rect.height,
+      pipes: [...el.querySelectorAll('.ty-pipe')].map((pipe) => {
+        const pRect = pipe.getBoundingClientRect();
+        return { center: pRect.left + pRect.width / 2 };
+      })
+    };
+  }, row.line);
+  if (!geometry) return Number.POSITIVE_INFINITY;
+
   let gaps = 0;
-  for (const pipe of row.pipes) {
+  for (const pipe of geometry.pipes) {
     const clipX = Math.round(pipe.center) - 8;
     const strip = decodePng(
       await page.screenshot({
         clip: {
           x: clipX,
-          y: Math.round(row.top),
+          y: Math.round(geometry.top),
           width: 16,
-          height: Math.max(1, Math.round(row.height))
+          height: Math.max(1, Math.round(geometry.height))
         }
       })
     );
@@ -1140,12 +1367,10 @@ const threeColFixture = [
 ].join('\n');
 
 await loadDoc(page, 'wrapped-three-col.md', threeColFixture);
-await page.waitForTimeout(400);
-await page.click('.cm-content');
-await page.keyboard.press('Control+End');
-await page.waitForTimeout(400);
+await focusEnd(page);
+const threeRowIndexes = await tableRowLines();
 
-const threeRows = await tableReport();
+const threeRows = await tableReport(threeRowIndexes);
 reportWrapped('three-column fixture', threeRows, 3);
 check(
   'three-column fixture: two separators per row',

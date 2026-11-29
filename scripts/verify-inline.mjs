@@ -1,14 +1,16 @@
 // Headless regression check for inline preview rendering that is easy to break:
 // link labels (the URL must never leak), quote markers, and images.
 // Run: npm run dev  (in another shell)  then: node scripts/verify-inline.mjs
-import { finish, loadDoc, start } from './lib/harness.mjs';
+import {
+  finish,
+  focusEnd,
+  loadDoc,
+  renderedDoc,
+  scrollToLine,
+  start
+} from './lib/harness.mjs';
 
-// Tall enough that the whole fixture stays in CodeMirror's viewport; otherwise
-// virtualisation drops the top lines and `querySelectorAll('.cm-line')` misses
-// assertions instead of failing them honestly.
-const { browser, page, errors, failures, check } = await start({
-  viewport: { width: 1100, height: 1800 }
-});
+const { browser, page, errors, failures, check } = await start();
 
 // Load through the tab test API: typing would let markdown's
 // insertNewlineContinueMarkup rewrite the document (it continues `- ` items).
@@ -71,19 +73,20 @@ const content = [
 ].join('\n');
 
 await loadDoc(page, 'inline.md', content);
-await page.waitForTimeout(400);
 
-// Park the caret on the final line so every line above is preview state.
-await page.click('.cm-content');
-await page.keyboard.press('Control+End');
-await page.waitForTimeout(300);
+// Park the caret on the final line so every line above is preview state. This
+// also guards the tail: the old fixed viewport could leave it unrendered.
+await focusEnd(page);
 
-const lines = await page.evaluate(() =>
-  [...document.querySelectorAll('.cm-line')].map((l) => ({
-    cls: l.className.replace('cm-line', '').trim(),
-    text: l.textContent
-  }))
-);
+// Read the rendered form of every source line by scrolling a window through the
+// document. `lines` keeps the shape the assertions already expect (text + class)
+// without assuming the whole fixture fits in the viewport.
+const doc = await renderedDoc(page);
+const lines = doc.map((row) => ({
+  cls: row.cls,
+  text: row.text ?? '',
+  marks: row.marks
+}));
 
 const linkLine = lines.find((l) => l.text.includes('label'));
 check(
@@ -107,13 +110,15 @@ check(
 const emphasisLine = lines.find((l) => l.text.includes('must pair'));
 check('paired markers hide but keep their text', emphasisLine?.text, 'Markers italic, bold and struck must pair.');
 
-const strike = await page.evaluate(() => {
+// The strike row must be on screen before querying its decoration.
+await scrollToLine(page, 'must pair');
+const strikeAfterScroll = await page.evaluate(() => {
   const el = document.querySelector('.ty-strike');
   if (!el) return null;
   return { text: el.textContent, decoration: getComputedStyle(el).textDecorationLine };
 });
-check('strikethrough renders with a line', strike?.text, 'struck');
-check('strikethrough has line-through', strike?.decoration, 'line-through');
+check('strikethrough renders with a line', strikeAfterScroll?.text, 'struck');
+check('strikethrough has line-through', strikeAfterScroll?.decoration, 'line-through');
 
 // Underscore emphasis is the case the old pairing test missed entirely.
 const underscoreLine = lines.find((l) => l.text.includes('pair too'));
@@ -162,6 +167,7 @@ check(
   codeLine?.text,
   'Code [a](https://code.test) wins.'
 );
+await scrollToLine(page, 'wins');
 const codeLineHasLink = await page.evaluate(() => {
   const line = [...document.querySelectorAll('.cm-line')].find((l) =>
     (l.textContent ?? '').includes('wins')
@@ -199,19 +205,23 @@ check(
   setextPara?.cls.includes('ty-heading'),
   false
 );
-const hrWidgets = await page.evaluate(
-  () => document.querySelectorAll('.ty-hr').length
-);
+// `.ty-hr` is a widget on its own source line; count it from the rendered doc
+// so a tall fixture does not need to fit in one viewport.
+const hrWidgets = lines.filter((l) =>
+  l.marks?.some((mark) => /\bty-hr\b/.test(mark.cls))
+).length;
 check('a bare --- under text renders as a rule', hrWidgets, 1);
 
 // Angle-bracket destinations may contain spaces; the widget must still build.
+await scrollToLine(page, '![angle]');
 const angleImage = await page.evaluate(
-  () => document.querySelectorAll('.ty-image img').length
+  () => document.querySelectorAll('.cm-line .ty-image img').length
 );
 check('angle-bracket image renders', angleImage >= 1, true);
 
 // Typography is owned by src/styles/editor.css; a CM theme rule must not
 // quietly override it. Body is serif, headings are sans.
+await scrollToLine(page, '# Sample heading');
 const typography = await page.evaluate(() => {
   const body = getComputedStyle(document.querySelector('.cm-content')).fontFamily;
   const heading = document.querySelector('.ty-heading-1');
@@ -249,8 +259,9 @@ check(
   '- item'
 );
 
+await scrollToLine(page, '![alt text]');
 const hasImageWidget = await page.evaluate(
-  () => document.querySelectorAll('.ty-image').length >= 1
+  () => document.querySelectorAll('.cm-line .ty-image').length >= 1
 );
 check('image renders as a widget, not raw markdown', hasImageWidget, true);
 if (!hasImageWidget) {
@@ -259,10 +270,14 @@ if (!hasImageWidget) {
   );
 }
 
-// The caret's own line must stay raw so the marker is editable. Click the
-// quote row directly rather than counting ArrowUp presses.
+// The caret's own line must stay raw so the marker is editable. Scroll the
+// quote row into view and click it directly rather than counting ArrowUp
+// presses.
+await scrollToLine(page, '> quoted line', { exact: true });
 const quoteRect = await page.evaluate(() => {
-  const line = document.querySelector('.cm-line.ty-quote');
+  const line = [...document.querySelectorAll('.cm-line')].find(
+    (l) => l.textContent === 'quoted line'
+  );
   if (!line) return null;
   const r = line.getBoundingClientRect();
   return { x: r.left + r.width - 60, y: r.top + r.height / 2 };
@@ -271,7 +286,11 @@ if (!quoteRect) {
   failures.push('no quote row found to click');
 } else {
   await page.mouse.click(quoteRect.x, quoteRect.y);
-  await page.waitForTimeout(250);
+  await page.waitForFunction(
+    () => document.querySelector('.cm-line.cm-activeLine')?.textContent === '> quoted line',
+    null,
+    { timeout: 3000 }
+  );
 }
 const active = await page.evaluate(() => {
   const line = document.querySelector('.cm-line.cm-activeLine');
@@ -281,7 +300,11 @@ check('quote marker returns on the caret line', active, '> quoted line');
 
 // Tab must indent inside the editor instead of moving focus out of it.
 await page.keyboard.press('Tab');
-await page.waitForTimeout(200);
+await page.waitForFunction(
+  () => document.querySelector('.cm-line.cm-activeLine')?.textContent === '  > quoted line',
+  null,
+  { timeout: 3000 }
+);
 const afterTab = await page.evaluate(() => ({
   inEditor: !!document.activeElement?.closest?.('.cm-editor'),
   text: document.querySelector('.cm-line.cm-activeLine')?.textContent ?? null

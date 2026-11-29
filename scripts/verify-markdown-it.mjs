@@ -6,7 +6,14 @@
 // octodex.github.com, so only the widget/broken-image handling is checked.
 import { readFileSync } from 'node:fs';
 
-import { finish, loadDoc as loadHarnessDoc, start } from './lib/harness.mjs';
+import {
+  finish,
+  focusEnd,
+  loadDoc as loadHarnessDoc,
+  renderedDoc,
+  scrollToLine,
+  start
+} from './lib/harness.mjs';
 
 const fixture = readFileSync(
   new URL('./fixtures/markdown-it.md', import.meta.url),
@@ -15,11 +22,7 @@ const fixture = readFileSync(
 
 const todos = [];
 
-// Tall enough to keep every fixture row in CodeMirror's viewport; otherwise
-// virtualisation drops rows and assertions pass vacuously.
-const { browser, page, errors, failures, check } = await start({
-  viewport: { width: 1200, height: 9000 }
-});
+const { browser, page, errors, failures, check } = await start();
 
 function contains(name, haystack, needle) {
   if (typeof haystack === 'string' && haystack.includes(needle)) {
@@ -31,31 +34,49 @@ function contains(name, haystack, needle) {
 
 async function loadDoc(name, text) {
   await loadHarnessDoc(page, name, text);
-  await page.waitForTimeout(350);
-  await page.click('.cm-content');
-  await page.keyboard.press('Control+End');
-  await page.waitForTimeout(350);
+  // Park the caret at the end (waits for the active line) and remember how
+  // many source lines the fixture has: the renderer must observe them all.
+  await focusEnd(page);
+  return text.split('\n').length;
 }
 
-async function snapshot() {
-  return page.evaluate(() =>
-    [...document.querySelectorAll('.cm-line')].map((line, index) => ({
-      index,
-      cls: line.className.replace(/\bcm-line\b/, '').trim(),
-      text: line.textContent ?? ''
-    }))
-  );
+/**
+ * Rendered form of every fixture line. `renderedDoc` scrolls a window through
+ * the document, so this works without a viewport tall enough to hold it.
+ */
+async function snapshot(sourceLineCount) {
+  const doc = await renderedDoc(page);
+  if (doc.length !== sourceLineCount) {
+    failures.push(
+      `fixture rendered ${doc.length}/${sourceLineCount} source lines; viewport/queue problem`
+    );
+  }
+  if (doc.some((line) => line.text === null)) {
+    failures.push('fixture left source lines unrendered after a scroll-through');
+  }
+  return doc.map((line) => ({
+    index: line.line,
+    cls: line.cls,
+    text: line.text ?? '',
+    marks: line.marks ?? []
+  }));
 }
 
 const byText = (lines, needle) => lines.find((line) => line.text.includes(needle));
 const byExact = (lines, text) => lines.find((line) => line.text === text);
+/** Count a `ty-*` mark across every rendered line. */
+const countMarks = (lines, needle) =>
+  lines.reduce(
+    (total, line) =>
+      total +
+      (line.marks ?? []).filter((mark) =>
+        new RegExp(`(^|\\s)${needle}(\\s|$)`).test(mark.cls)
+      ).length,
+    0
+  );
 
-await loadDoc('markdown-it.md', fixture);
-let lines = await snapshot();
-
-if (lines.length < 200) {
-  failures.push(`fixture rendered only ${lines.length} rows; viewport/queue problem`);
-}
+const markdownItLines = await loadDoc('markdown-it.md', fixture);
+let lines = await snapshot(markdownItLines);
 
 /* ---- Headings ---- */
 
@@ -78,21 +99,19 @@ for (const [cls, text] of headings) {
 
 /* ---- Horizontal rules ----
    3 in the "Horizontal Rules" section, plus the two `---` rules before the
-   first heading (the demo starts with a rule too). */
-const hrTotal = await page.evaluate(
-  () => document.querySelectorAll('.ty-hr').length
-);
+   first heading (the demo starts with a rule too). Counted from the rendered
+   scroll-through: a `.ty-hr` widget belongs to one source line. */
+const hrTotal = countMarks(lines, 'ty-hr');
 check('thematic breaks render as widgets (total)', hrTotal, 5);
-const hrInSection = await page.evaluate(() => {
-  const rows = [...document.querySelectorAll('.cm-line')];
-  const start = rows.findIndex((l) => l.textContent === 'Horizontal Rules');
-  const end = rows.findIndex(
-    (l, i) => i > start && l.textContent === 'Typographic replacements'
-  );
-  return rows
-    .slice(start + 1, end)
-    .filter((l) => l.querySelector('.ty-hr')).length;
-});
+const hrStart = lines.findIndex((line) => line.text === 'Horizontal Rules');
+const hrEnd = lines.findIndex(
+  (line, i) => i > hrStart && line.text === 'Typographic replacements'
+);
+const hrInSection = lines
+  .slice(hrStart + 1, hrEnd)
+  .filter((line) =>
+    line.marks.some((mark) => /(^|\s)ty-hr(\s|$)/.test(mark.cls))
+  ).length;
 check('___ / --- / *** in the HR section render 3 rules', hrInSection, 3);
 
 /* ---- Typographer ---- */
@@ -126,6 +145,7 @@ const italicRows = lines.filter((line) => line.text === 'This is italic text');
 check('both italic forms hide their markers', italicRows.length, 2);
 const strikeRow = byExact(lines, 'Strikethrough');
 check('strikethrough text is intact', strikeRow?.text, 'Strikethrough');
+await scrollToLine(page, '~~Strikethrough~~');
 const strikeStyle = await page.evaluate(() => {
   const el = [...document.querySelectorAll('.ty-strike')].find(
     (node) => node.textContent === 'Strikethrough'
@@ -197,9 +217,9 @@ const sampleFence = byExact(lines, 'Sample text here...');
 check('fenced code content is styled', sampleFence?.cls.includes('ty-codeblock'), true);
 const jsFence = byText(lines, 'const foo = function');
 check('fenced code keeps its source text', jsFence?.text, 'const foo = function (bar) {');
-const fenceRows = await page.evaluate(
-  () => [...document.querySelectorAll('.ty-fence')].map((el) => el.textContent)
-);
+const fenceRows = lines
+  .filter((line) => line.cls.split(/\s+/).includes('ty-fence'))
+  .map((line) => line.text);
 check('four fence delimiter rows are hidden', fenceRows.length, 4);
 check('fence delimiter rows render empty', fenceRows.every((t) => t === ''), true);
 if (lines.some((line) => line.text.includes('```'))) {
@@ -224,6 +244,7 @@ contains('body cell text renders', tableRows[0]?.text, 'path to data files');
 
 const linkText = byExact(lines, 'link text');
 check('inline link keeps only its label', linkText?.text, 'link text');
+await scrollToLine(page, '[link text]');
 check('inline link label is marked clickable', await page.evaluate(() => {
   const line = [...document.querySelectorAll('.cm-line')].find((l) => l.textContent === 'link text');
   return line?.querySelector('.ty-link')?.textContent ?? null;
@@ -234,6 +255,7 @@ if (lines.some((line) => line.text.includes('title text!'))) {
   failures.push('link title leaked into the preview');
 }
 
+await scrollToLine(page, 'Autoconverted link');
 const autolink = await page.evaluate(() => {
   const line = [...document.querySelectorAll('.cm-line')].find((l) =>
     l.textContent.includes('Autoconverted link')
@@ -249,9 +271,7 @@ const autolinkClass = await page.evaluate(() => {
 });
 check('autolink uses the shared .ty-link mark', autolinkClass, 'ty-link');
 
-const imageCount = await page.evaluate(
-  () => document.querySelectorAll('.ty-image').length
-);
+const imageCount = countMarks(lines, 'ty-image');
 check('three image widgets render (no network required)', imageCount >= 3, true);
 if (lines.some((line) => line.text.includes('!['))) {
   failures.push('raw image markdown leaked into the preview');
@@ -262,6 +282,7 @@ if (lines.some((line) => line.text.includes('The Stormtroopocat'))) {
 if (lines.some((line) => line.text.includes('The Dojocat'))) {
   failures.push('reference image title leaked into the preview');
 }
+await scrollToLine(page, '[id]:');
 check(
   'reference image resolves and its definition row is hidden',
   await page.evaluate(() => {
@@ -280,9 +301,7 @@ check('escaped <ins> heading shows the literal tag', byExact(lines, '<ins>')?.te
 check('escaped <mark> heading shows the literal tag', byExact(lines, '<mark>')?.text, '<mark>');
 check(
   'escaped tags are not turned into HTML decorations',
-  await page.evaluate(
-    () => document.querySelectorAll('.ty-html-ins, .ty-html-mark').length
-  ),
+  countMarks(lines, 'ty-html-ins') + countMarks(lines, 'ty-html-mark'),
   0
 );
 
@@ -299,6 +318,7 @@ check(
   'Shortcuts (emoticons): 🙂 🙁 😎 😉'
 );
 check('superscript plugin renders', byExact(lines, '19th')?.text, '19th');
+await scrollToLine(page, '19^th^');
 check(
   'superscript content is marked',
   await page.evaluate(() => {
@@ -310,6 +330,7 @@ check(
   'th'
 );
 check('subscript plugin renders', byExact(lines, 'H2O')?.text, 'H2O');
+await scrollToLine(page, 'H~2~O');
 check(
   'subscript content is marked',
   await page.evaluate(() => {
@@ -321,6 +342,7 @@ check(
   '2'
 );
 check('ins plugin renders', byExact(lines, 'Inserted text')?.text, 'Inserted text');
+await scrollToLine(page, '++Inserted text++');
 check(
   'ins content is marked',
   await page.evaluate(
@@ -329,6 +351,7 @@ check(
   'Inserted text'
 );
 check('mark plugin renders', byExact(lines, 'Marked text')?.text, 'Marked text');
+await scrollToLine(page, '==Marked text==');
 check(
   'mark content is marked',
   await page.evaluate(
@@ -404,8 +427,8 @@ const extra = [
   'tail'
 ].join('\n');
 
-await loadDoc('markdown-it-extra.md', extra);
-const extraLines = await snapshot();
+const extraLineCount = await loadDoc('markdown-it-extra.md', extra);
+const extraLines = await snapshot(extraLineCount);
 const extraByText = (needle) => extraLines.find((line) => line.text.includes(needle));
 
 check(
@@ -413,8 +436,9 @@ check(
   extraByText('Bare https://')?.text,
   'Bare https://example.com/a?b=1&c=2. and angle https://example.com/b.'
 );
+await scrollToLine(page, 'Bare https://');
 const extraLinks = await page.evaluate(() =>
-  [...document.querySelectorAll('.ty-link')].map((el) => el.textContent)
+  [...document.querySelectorAll('.cm-line .ty-link')].map((el) => el.textContent)
 );
 check(
   'angle autolink becomes a link without brackets',
@@ -426,6 +450,7 @@ check(
   extraByText('ref link and')?.text,
   'ref link and .'
 );
+await scrollToLine(page, '[ref link][r]');
 check(
   'reference link is clickable',
   await page.evaluate(() => {
@@ -438,20 +463,33 @@ check(
 );
 check(
   'reference link definition row is hidden',
-  await page.evaluate(() => {
-    const rows = [...document.querySelectorAll('.cm-line.ty-link-def')];
-    return rows.length > 0 && rows.every((row) => row.textContent === '');
-  }),
+  extraLines.filter((line) => line.cls.includes('ty-link-def')).length > 0 &&
+    extraLines
+      .filter((line) => line.cls.includes('ty-link-def'))
+      .every((line) => line.text === ''),
   true
 );
 
-const extraImages = await page.evaluate(() =>
-  [...document.querySelectorAll('.ty-image img')].map((img) => ({
-    src: img.getAttribute('src'),
-    alt: img.getAttribute('alt'),
-    title: img.getAttribute('title')
-  }))
-);
+// Two data-URI images on different rows; collect each while it is rendered.
+// The viewport may still show the previous image row, so dedupe by attributes.
+const extraImages = [];
+const seenImages = new Set();
+for (const needle of ['![ref pic]', '![title pic]']) {
+  await scrollToLine(page, needle);
+  const found = await page.evaluate(() =>
+    [...document.querySelectorAll('.cm-line .ty-image img')].map((img) => ({
+      src: img.getAttribute('src'),
+      alt: img.getAttribute('alt'),
+      title: img.getAttribute('title')
+    }))
+  );
+  for (const image of found) {
+    const key = `${image.src}|${image.alt}|${image.title}`;
+    if (seenImages.has(key)) continue;
+    seenImages.add(key);
+    extraImages.push(image);
+  }
+}
 check('cached data-URI images render without network', extraImages.length, 2);
 check(
   'reference image keeps its alt text',
@@ -469,6 +507,7 @@ check(
   false
 );
 
+await scrollToLine(page, 'Inline <ins>inserted</ins>');
 check(
   'inline HTML renders sanitized elements',
   await page.evaluate(() => {
@@ -503,6 +542,7 @@ check(
   extraLines.some((line) => line.text.includes('<div>') || line.text.includes('</div>')),
   false
 );
+await scrollToLine(page, 'Safe <script>');
 check(
   'script tags are not injected as elements',
   await page.evaluate(

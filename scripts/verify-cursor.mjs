@@ -4,7 +4,7 @@
 // Beyond "some animation happened", this asserts the overlay caret's real
 // bounding box tracks the document: ArrowDown must move it down by roughly one
 // line (and into the new active line's box), ArrowUp must bring it back.
-import { loadDoc, start } from './lib/harness.mjs';
+import { loadDoc, MOD, start } from './lib/harness.mjs';
 
 const FIXTURE = [
   'alpha line',
@@ -61,7 +61,15 @@ async function inspect(colorScheme) {
   });
 
   await page.click('.cm-content');
-  await page.keyboard.press('Control+Home');
+  await page.keyboard.press(`${MOD}+Home`);
+  // Guard: the caret really is on the first line before geometry is sampled.
+  // A shortcut that silently did nothing used to show up as a confusing timeout
+  // on the ArrowDown assertion instead.
+  await page.waitForFunction(
+    () => document.querySelector('.cm-line.cm-activeLine')?.textContent === 'alpha line',
+    null,
+    { timeout: 3000 }
+  );
   await page.waitForTimeout(300); // let the caret settle at the top
   const before = await readGeometry(page);
 

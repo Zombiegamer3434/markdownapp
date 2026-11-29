@@ -1,0 +1,305 @@
+name: Dev build
+
+# Fast, throwaway channel for testing — deliberately separate from release.yml:
+#
+#   - workflow_dispatch only: no push, tag or schedule can start it.
+#   - Tags are `dev-<run_number>`. The stable workflow triggers on `v*`, so a
+#     dev tag can never publish a stable release or bump Casks/whisper.rb.
+#   - No verify gate, debug profile, arm64 only, no LTO, no universal lipo:
+#     one target instead of two, and minutes instead of 10-15.
+#   - Publishes a prerelease asset `Whisper-dev.dmg` and updates
+#     Casks/whisper-dev.rb; the stable `Whisper.dmg` asset is never touched.
+#
+# The result is an ad-hoc, unnotarized debug build: slower at runtime and
+# blocked by Gatekeeper on first launch. That is the trade the channel makes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: Extra text appended to the release notes (optional)
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# One dev build at a time. The cask job pushes to main, and two runs finishing
+# together would race on the same file (the second push would be rejected).
+concurrency:
+  group: dev-build
+  cancel-in-progress: false
+
+env:
+  TARGET: aarch64-apple-darwin
+  DMG_DIR: src-tauri/target/aarch64-apple-darwin/debug/bundle/dmg
+
+jobs:
+  # Builds the DMG and publishes the prerelease. Everything downstream (the
+  # cask job) points at the exact bytes this job uploaded.
+  build:
+    name: Build arm64 debug DMG
+    if: ${{ !github.event.repository.fork }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      sha256: ${{ steps.stage.outputs.sha256 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      # Only the runner's own architecture. Universal would double the work
+      # and this channel exists to be fast.
+      - name: Setup Rust (arm64 only)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Rust build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: dev-aarch64
+
+      - name: Install dependencies
+        run: npm ci
+
+      # Vite only: svelte-check is the slow part this channel skips on purpose.
+      # CI and the stable release still run it.
+      - name: Build frontend
+        run: npm run build:frontend
+
+      # The app version must be a version no stable release can occupy, so
+      # `brew upgrade` moves between dev builds instead of "downgrading" to
+      # 0.3.5. bundleVersion is kept numeric because Apple requires
+      # CFBundleVersion to be digits and periods even though
+      # CFBundleShortVersionString may carry the -dev.N suffix.
+      - name: Resolve dev version and write config
+        id: version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          BASE="$(node -p "String(require('./src-tauri/tauri.conf.json').version).split(/[-+]/)[0]")"
+          if ! [[ "$BASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Cannot derive a dev version from tauri.conf.json version '$BASE'"
+            exit 1
+          fi
+          VERSION="${BASE}-dev.${RUN_NUMBER}"
+          TAG="dev-${RUN_NUMBER}"
+          CONFIG="$RUNNER_TEMP/whisper-dev.conf.json"
+
+          node -e '
+            const fs = require("node:fs");
+            const [version, run, out] = process.argv.slice(1);
+            fs.writeFileSync(out, JSON.stringify({
+              version,
+              build: { beforeBuildCommand: "npm run build:frontend" },
+              bundle: { macOS: { bundleVersion: `0.0.${run}` } }
+            }, null, 2) + "\n");
+          ' "$VERSION" "$RUN_NUMBER" "$CONFIG"
+
+          {
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+            echo "config=$CONFIG"
+          } >> "$GITHUB_OUTPUT"
+          cat "$CONFIG"
+
+      # `--debug` keeps the incremental profile (no LTO, no opt-level="s") and
+      # `--target` narrows the bundle to one architecture. `--config` merges
+      # the prerelease version and the vite-only frontend hook into the real
+      # tauri.conf.json, so the shipped .app reports the dev version.
+      - name: Build dev DMG
+        env:
+          CONFIG: ${{ steps.version.outputs.config }}
+        run: |
+          set -euo pipefail
+          export CARGO_INCREMENTAL=1
+          npm run tauri build -- \
+            --debug \
+            --bundles dmg \
+            --target "$TARGET" \
+            --config "$CONFIG"
+
+      - name: Stage Whisper-dev.dmg
+        id: stage
+        run: |
+          set -euo pipefail
+          if [ ! -d "$DMG_DIR" ]; then
+            echo "::error::$DMG_DIR does not exist; tauri build produced no bundle"
+            ls -R src-tauri/target 2>/dev/null | head -50 || true
+            exit 1
+          fi
+
+          DMG="$(find "$DMG_DIR" -maxdepth 1 -name '*.dmg' -print -quit)"
+          if [ -z "$DMG" ]; then
+            echo "::error::tauri build produced no DMG under $DMG_DIR"
+            exit 1
+          fi
+
+          hdiutil verify "$DMG"
+
+          mkdir -p out
+          cp "$DMG" out/Whisper-dev.dmg
+          SHA256="$(shasum -a 256 out/Whisper-dev.dmg | awk '{print $1}')"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          ls -lh out/Whisper-dev.dmg
+
+      # The cask job re-hashes this artifact and refuses to publish a cask if
+      # the digest drifted, so the published checksum is always self-consistent.
+      - name: Upload DMG for the cask job
+        uses: actions/upload-artifact@v7
+        with:
+          name: whisper-dev-dmg
+          path: out/Whisper-dev.dmg
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+      - name: Compose release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const { VERSION, NOTES, GITHUB_RUN_NUMBER, GITHUB_SHA } = process.env;
+            const lines = [
+              `**Whisper ${VERSION} — dev build ${GITHUB_RUN_NUMBER}**`,
+              "",
+              "Fast, throwaway macOS build for testing. **Not a stable release.**",
+              "",
+              "- Apple Silicon (arm64) only, built with the **debug** profile: slower at runtime than a release build.",
+              "- **Ad-hoc signed and not notarized.** Gatekeeper blocks the first launch; allow it once via",
+              "  **System Settings → Privacy & Security → Open Anyway** (right-click → Open no longer works on macOS 15+).",
+              "- Published as a GitHub **prerelease** with tag `dev-" + GITHUB_RUN_NUMBER + "`, so `releases/latest` and the",
+              "  stable `v*` release are unaffected.",
+              "- Installed with the `whisper-dev` cask, which conflicts with the stable `whisper` cask.",
+              "",
+              "### Install",
+              "",
+              "```bash",
+              "brew tap Zombiegamer3434/markdownapp https://github.com/Zombiegamer3434/markdownapp",
+              "brew install --cask Zombiegamer3434/markdownapp/whisper-dev",
+              "```",
+              "",
+              `Built from \`${GITHUB_SHA}\`.`
+            ];
+            if (NOTES && NOTES.trim() !== "") {
+              lines.push("", "### Notes", "", NOTES.trim());
+            }
+            fs.mkdirSync("out", { recursive: true });
+            fs.writeFileSync("out/dev-notes.md", lines.join("\n") + "\n");
+          '
+          cat out/dev-notes.md
+
+      # `dev-<n>` has no leading "v", so release.yml's `v*` tag trigger cannot
+      # match it. make_latest:false keeps the stable "latest release" pointer.
+      - name: Publish prerelease
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Whisper ${{ steps.version.outputs.version }}
+          draft: false
+          prerelease: true
+          make_latest: 'false'
+          body_path: out/dev-notes.md
+          files: out/Whisper-dev.dmg
+
+  # Move the in-repo tap to the build that was just published, mirroring the
+  # stable bump-cask job. A push to main with GITHUB_TOKEN starts no other
+  # workflow, and release.yml is tag-driven, so this cannot re-enter either
+  # pipeline.
+  update-dev-cask:
+    name: Point the dev cask at this build
+    needs: build
+    if: ${{ !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Checkout main (not the dev tag)
+        uses: actions/checkout@v5
+        with:
+          ref: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: true
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      # Clear failure for the first dispatch from a branch that has not merged
+      # the dev-channel tooling into main yet.
+      - name: Confirm the dev cask tooling exists on main
+        run: |
+          set -euo pipefail
+          if [ ! -f scripts/write-dev-cask.mjs ]; then
+            echo "::error::scripts/write-dev-cask.mjs is missing on main; merge the dev-channel change first"
+            exit 1
+          fi
+
+      - name: Download the published DMG
+        uses: actions/download-artifact@v8
+        with:
+          name: whisper-dev-dmg
+          path: out
+
+      - name: Write version, url and sha256 into the dev cask
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          DMG=out/Whisper-dev.dmg
+          if [ ! -f "$DMG" ]; then
+            echo "::error::Downloaded artifact does not contain Whisper-dev.dmg"
+            exit 1
+          fi
+
+          ACTUAL="$(shasum -a 256 "$DMG" | awk '{print $1}')"
+          if [ "$ACTUAL" != "$SHA256" ]; then
+            echo "::error::Downloaded DMG ($ACTUAL) does not match the built checksum ($SHA256)"
+            exit 1
+          fi
+
+          node scripts/write-dev-cask.mjs \
+            --version "$VERSION" \
+            --url "https://github.com/${REPOSITORY}/releases/download/${TAG}/Whisper-dev.dmg" \
+            --sha256 "$ACTUAL"
+
+      - name: Commit and push only the dev cask
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -- Casks/whisper-dev.rb
+          if git diff --cached --quiet; then
+            echo "Casks/whisper-dev.rb already pins $VERSION; nothing to commit."
+            exit 0
+          fi
+
+          git diff --cached -- Casks/whisper-dev.rb
+          git commit -m "chore(cask): whisper-dev $VERSION"
+          git push origin HEAD:main

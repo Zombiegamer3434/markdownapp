@@ -1,6 +1,6 @@
 [package]
 name = "whisper"
-version = "0.3.5"
+version = "0.3.6"
 description = "Whisper — a lightweight markdown editor (Tauri 2 backend)"
 authors = ["markdownapp"]
 edition = "2021"

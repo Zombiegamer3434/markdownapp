@@ -1,6 +1,6 @@
 # Whisper — feature backlog
 
-Status as of v0.3.5 (shipped).
+Status as of v0.3.6 (shipped).
 Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 
 ## Already working
@@ -61,6 +61,8 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 - [x] FileBackend + documents.ts: shell no longer touches Tauri APIs directly
 - [x] Rename cannot clobber, saves preserve permissions/symlinks, typed conflict errors
 - [x] Release gated on verification; signature checks; notarization-ready scripts
+- [x] Fast dev channel: manual arm64 debug workflow + `whisper-dev` Homebrew cask
+- [x] Verify suite works at any viewport height and uses Cmd on macOS (CI parity)
 - [x] CI on push/PR; `npm run verify` boots its own preview server and runs all suites
 - [x] Restrictive CSP (prod + dev), unused fs plugin removed, version-consistency check in CI/release
 - [x] Release workflow: conditional Developer ID signing + notarization/staple for app and DMG, signature verification, accurate install notes
@@ -124,6 +126,7 @@ Tick items only when the behaviour is covered by a `scripts/verify-*.mjs` check.
 ## Tests and tooling
 
 - [x] Fix `verify-format.mjs` timing flake under parallel Playwright load
+- [ ] Dev-channel coverage: `verify-cask.mjs` only checks `Casks/whisper.rb`, so add a check that `scripts/write-dev-cask.mjs` round-trips and `Casks/whisper-dev.rb` stays valid Ruby
 - [ ] Pin setext-vs-`---` behaviour (decided: thematic break, no setext) — already asserted, keep it
 - [ ] Add a markdown round-trip fixture set (open → save → byte-identical)
 

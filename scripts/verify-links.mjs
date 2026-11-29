@@ -1,11 +1,16 @@
 // Headless regression check for clicking rendered link labels.
 // Run: npm run dev  (in another shell)  then: node scripts/verify-links.mjs
-import { finish, loadDoc, start } from './lib/harness.mjs';
+import {
+  finish,
+  focusEnd,
+  IS_MAC,
+  loadDoc,
+  MOD,
+  scrollToLine,
+  start
+} from './lib/harness.mjs';
 
-const { browser, page, errors, failures, check, url } = await start({
-  viewport: { width: 1100, height: 900 },
-  goto: false
-});
+const { browser, page, errors, failures, check, url } = await start({ goto: false });
 
 // Record `window.open` calls instead of actually opening tabs. Init scripts
 // must be installed before navigation, so the harness skipped `goto` above.
@@ -44,33 +49,39 @@ const content = [
   'tail'
 ].join('\n');
 await loadDoc(page, 'links.md', content);
-await page.waitForTimeout(400);
 
-// Park the caret on the final line so every link line is preview state.
-await page.click('.cm-content');
-await page.keyboard.press('Control+End');
-await page.waitForTimeout(300);
+// Park the caret on the final line so every link line is preview state. The
+// helper waits for the caret, so a missed shortcut cannot masquerade as a
+// viewport problem later.
+await focusEnd(page);
 
-const labels = await page.evaluate(() => {
-  const out = [];
-  for (const el of document.querySelectorAll('.ty-link')) {
-    const line = el.closest('.cm-line');
+/**
+ * Scroll a link line into view and read its rendered label. The editor only
+ * renders the visible window, so every probe scrolls first instead of relying
+ * on the fixture fitting in the viewport.
+ */
+async function readLabel(sourceLine, label) {
+  await scrollToLine(page, sourceLine, { exact: true });
+  return page.evaluate((text) => {
+    const el = [...document.querySelectorAll('.ty-link')].find(
+      (node) => node.textContent === text
+    );
+    if (!el) return null;
     const r = el.getBoundingClientRect();
-    out.push({
+    return {
       text: el.textContent,
-      lineText: line ? line.textContent : null,
+      lineText: el.closest('.cm-line')?.textContent ?? null,
       rect: { x: r.left + r.width / 2, y: r.top + r.height / 2 }
-    });
-  }
-  return out;
-});
+    };
+  }, label);
+}
 
-const main = labels.find((l) => l.text === 'label');
-const titled = labels.find((l) => l.text === 'titled');
-const angle = labels.find((l) => l.text === 'angle');
-const mail = labels.find((l) => l.text === 'mail');
-const bad = labels.find((l) => l.text === 'bad');
-const rel = labels.find((l) => l.text === 'rel');
+const main = await readLabel(MAIN_LINE, 'label');
+const titled = await readLabel(TITLE_LINE, 'titled');
+const angle = await readLabel(ANGLE_LINE, 'angle');
+const mail = await readLabel(MAIL_LINE, 'mail');
+const bad = await readLabel(BAD_LINE, 'bad');
+const rel = await readLabel(REL_LINE, 'rel');
 
 check('link label is marked with .ty-link', main?.text, 'label');
 if (!main) {
@@ -84,109 +95,114 @@ if (!main) {
   check('relative link is rendered as a label', rel?.lineText, 'Relative rel link.');
 }
 
-/** Current open calls + which line holds the caret. */
-async function snapshot() {
-  return page.evaluate(() => ({
+/** Current open calls + which line holds the caret + whether the label survived. */
+async function snapshot(renderedLine) {
+  return page.evaluate((text) => ({
     calls: window.__openCalls ?? [],
     activeLine: document.querySelector('.cm-line.cm-activeLine')?.textContent ?? null,
-    links: document.querySelectorAll('.ty-link').length
-  }));
+    clickedLineHasLink: text
+      ? [...document.querySelectorAll('.cm-line')].some(
+          (line) =>
+            (line.textContent ?? '') === text && line.querySelector('.ty-link')
+        )
+      : null
+  }), renderedLine ?? null);
+}
+
+/** Scroll the line into view, click the label's centre, return the snapshot. */
+async function clickLabel(sourceLine, label, modifiers = [], renderedLine) {
+  const target = await readLabel(sourceLine, label);
+  if (!target) return null;
+  for (const key of modifiers) await page.keyboard.down(key);
+  await page.mouse.click(target.rect.x, target.rect.y);
+  for (const key of [...modifiers].reverse()) await page.keyboard.up(key);
+  await page.waitForTimeout(300);
+  return { target, snapshot: await snapshot(renderedLine) };
 }
 
 if (main && titled && angle && mail && bad && rel) {
   // A plain left click must open the URL, exactly once, and leave the caret put.
-  await page.mouse.click(main.rect.x, main.rect.y);
-  await page.waitForTimeout(300);
-  const afterPlain = await snapshot();
-  check('plain click opens exactly once', afterPlain.calls.length, 1);
-  check('plain click opens the link URL', afterPlain.calls[0], 'https://example.com/page');
-  check('plain click keeps the caret off the link line', afterPlain.activeLine, 'tail');
-  check('plain click keeps the link rendered', afterPlain.links, 6);
+  const plain = await clickLabel(MAIN_LINE, 'label', [], 'A label here.');
+  check('plain click opens exactly once', plain?.snapshot.calls.length, 1);
+  check('plain click opens the link URL', plain?.snapshot.calls[0], 'https://example.com/page');
+  check('plain click keeps the caret off the link line', plain?.snapshot.activeLine, 'tail');
+  check('plain click keeps the link rendered', plain?.snapshot.clickedLineHasLink, true);
 
-  // Ctrl+click keeps working.
-  await page.keyboard.down('Control');
-  await page.mouse.click(main.rect.x, main.rect.y);
-  await page.keyboard.up('Control');
-  await page.waitForTimeout(300);
-  const afterCtrl = await snapshot();
-  check('ctrl-click opens exactly once', afterCtrl.calls.length, 2);
-  check('ctrl-click opens the link URL', afterCtrl.calls[1], 'https://example.com/page');
-  check('ctrl-click keeps the caret off the link line', afterCtrl.activeLine, 'tail');
+  // The platform command modifier keeps working.
+  const modified = await clickLabel(MAIN_LINE, 'label', [MOD]);
+  check(`${MOD}+click opens exactly once`, modified?.snapshot.calls.length, 2);
+  check(
+    `${MOD}+click opens the link URL`,
+    modified?.snapshot.calls[1],
+    'https://example.com/page'
+  );
+  check(
+    `${MOD}+click keeps the caret off the link line`,
+    modified?.snapshot.activeLine,
+    'tail'
+  );
 
-  // Cmd+click keeps working.
-  await page.keyboard.down('Meta');
-  await page.mouse.click(main.rect.x, main.rect.y);
-  await page.keyboard.up('Meta');
-  await page.waitForTimeout(300);
-  const afterCmd = await snapshot();
-  check('cmd-click opens exactly once', afterCmd.calls.length, 3);
-  check('cmd-click opens the link URL', afterCmd.calls[2], 'https://example.com/page');
-  check('cmd-click keeps the caret off the link line', afterCmd.activeLine, 'tail');
+  // The other accelerator is covered on every platform where it is a primary
+  // click. On macOS Ctrl+left-click is the system secondary click, so it cannot
+  // be exercised as a left click here.
+  if (!IS_MAC) {
+    const cmd = await clickLabel(MAIN_LINE, 'label', ['Meta']);
+    check('cmd-click opens exactly once', cmd?.snapshot.calls.length, 3);
+    check('cmd-click opens the link URL', cmd?.snapshot.calls[2], 'https://example.com/page');
+    check('cmd-click keeps the caret off the link line', cmd?.snapshot.activeLine, 'tail');
+  }
 
   // Alt/Option+click is not claimed: no URL, caret lands on the raw line.
-  await page.keyboard.down('Alt');
-  await page.mouse.click(main.rect.x, main.rect.y);
-  await page.keyboard.up('Alt');
-  await page.waitForTimeout(300);
-  const afterAlt = await snapshot();
-  check('alt-click does not open the URL', afterAlt.calls.length, 3);
-  check('alt-click places the caret on the raw link line', afterAlt.activeLine, MAIN_LINE);
+  const alt = await clickLabel(MAIN_LINE, 'label', ['Alt']);
+  const callsAfterAlt = alt?.snapshot.calls.length ?? 0;
+  check('alt-click does not open the URL', callsAfterAlt, IS_MAC ? 2 : 3);
+  check('alt-click places the caret on the raw link line', alt?.snapshot.activeLine, MAIN_LINE);
 
   // Restore the caret to the tail so the previews below are all rendered and
   // the "does not move the caret" assertions start from a known line.
-  await page.keyboard.press('Control+End');
-  await page.waitForTimeout(300);
+  await focusEnd(page);
 
   // A destination with a title must open only the URL, never the title.
-  await page.mouse.click(titled.rect.x, titled.rect.y);
-  await page.waitForTimeout(300);
-  const afterTitled = await snapshot();
-  check('titled link opens exactly once', afterTitled.calls.length, 4);
+  const titledClick = await clickLabel(TITLE_LINE, 'titled');
+  const titledBase = callsAfterAlt;
+  check('titled link opens exactly once', titledClick?.snapshot.calls.length, titledBase + 1);
   check(
     'titled link opens only the destination',
-    afterTitled.calls[3],
+    titledClick?.snapshot.calls[titledBase],
     'https://titled.test/page'
   );
-  check('titled link keeps the caret off the link line', afterTitled.activeLine, 'tail');
+  check('titled link keeps the caret off the link line', titledClick?.snapshot.activeLine, 'tail');
 
-  await page.keyboard.down('Control');
-  await page.mouse.click(titled.rect.x, titled.rect.y);
-  await page.keyboard.up('Control');
-  await page.waitForTimeout(300);
-  const afterTitledCtrl = await snapshot();
-  check('ctrl-click on a titled link opens exactly once', afterTitledCtrl.calls.length, 5);
+  const titledMod = await clickLabel(TITLE_LINE, 'titled', [MOD]);
   check(
-    'ctrl-click on a titled link opens only the destination',
-    afterTitledCtrl.calls[4],
+    `${MOD}+click on a titled link opens exactly once`,
+    titledMod?.snapshot.calls.length,
+    titledBase + 2
+  );
+  check(
+    `${MOD}+click on a titled link opens only the destination`,
+    titledMod?.snapshot.calls[titledBase + 1],
     'https://titled.test/page'
   );
 
   // An angle-bracketed destination may contain spaces.
-  await page.mouse.click(angle.rect.x, angle.rect.y);
-  await page.waitForTimeout(300);
-  const afterAngle = await snapshot();
-  check('angle-bracket link opens exactly once', afterAngle.calls.length, 6);
-  check('angle-bracket link opens the unwrapped URL', afterAngle.calls[5], 'https://angle.test/a b');
-  check('angle-bracket link keeps the caret off the link line', afterAngle.activeLine, 'tail');
+  const angleClick = await clickLabel(ANGLE_LINE, 'angle');
+  check('angle-bracket link opens exactly once', angleClick?.snapshot.calls.length, titledBase + 3);
+  check('angle-bracket link opens the unwrapped URL', angleClick?.snapshot.calls[titledBase + 2], 'https://angle.test/a b');
+  check('angle-bracket link keeps the caret off the link line', angleClick?.snapshot.activeLine, 'tail');
 
   // mailto: is in the opener scope (src-tauri/capabilities/default.json).
-  await page.mouse.click(mail.rect.x, mail.rect.y);
-  await page.waitForTimeout(300);
-  const afterMail = await snapshot();
-  check('mailto link opens exactly once', afterMail.calls.length, 7);
-  check('mailto link opens the mailto URL', afterMail.calls[6], 'mailto:hi@example.test');
-  check('mailto link keeps the caret off the link line', afterMail.activeLine, 'tail');
+  const mailClick = await clickLabel(MAIL_LINE, 'mail');
+  check('mailto link opens exactly once', mailClick?.snapshot.calls.length, titledBase + 4);
+  check('mailto link opens the mailto URL', mailClick?.snapshot.calls[titledBase + 3], 'mailto:hi@example.test');
+  check('mailto link keeps the caret off the link line', mailClick?.snapshot.activeLine, 'tail');
 
   // Unsafe destinations never reach window.open.
-  await page.mouse.click(bad.rect.x, bad.rect.y);
-  await page.waitForTimeout(300);
-  const afterBad = await snapshot();
-  check('javascript: link does not open', afterBad.calls.length, 7);
+  const badClick = await clickLabel(BAD_LINE, 'bad');
+  check('javascript: link does not open', badClick?.snapshot.calls.length, titledBase + 4);
 
-  await page.mouse.click(rel.rect.x, rel.rect.y);
-  await page.waitForTimeout(300);
-  const afterRel = await snapshot();
-  check('relative link does not open', afterRel.calls.length, 7);
+  const relClick = await clickLabel(REL_LINE, 'rel');
+  check('relative link does not open', relClick?.snapshot.calls.length, titledBase + 4);
 }
 
 await page.close();
